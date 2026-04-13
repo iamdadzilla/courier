@@ -21,7 +21,7 @@ from .jmap import JMAPClient
 from .state import StateStore
 from .triage import classify_batch
 
-# ── Server setup ─────────────────────────────────────────────────
+# ── Server setup ─────────────────────────────────────────────────────────
 
 app = Server("courier")
 _config: CourierConfig | None = None
@@ -72,7 +72,23 @@ def _text(data: Any) -> list[TextContent]:
     return [TextContent(type="text", text=json.dumps(data, indent=2, default=str))]
 
 
-# ── Tool definitions ─────────────────────────────────────────────
+def _ensure_list(value: Any) -> list:
+    """Coerce a value to a list. Handles Cowork runtime serializing arrays as strings."""
+    if isinstance(value, list):
+        return value
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+            if isinstance(parsed, list):
+                return parsed
+        except (json.JSONDecodeError, TypeError):
+            pass
+        # Single ID as bare string
+        return [value]
+    return list(value)
+
+
+# ── Tool definitions ─────────────────────────────────────────────────────
 
 TOOLS = [
     # Email - Read
@@ -265,7 +281,7 @@ async def list_tools() -> list[Tool]:
 @app.call_tool()
 async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
     try:
-        # ── Email read tools ─────────────────────────────────
+        # ── Email read tools ─────────────────────────────────────
         if name == "email_inbox":
             jmap = await _get_jmap()
             state = _get_state()
@@ -341,21 +357,24 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
             emails = await jmap.get_thread(arguments["thread_id"])
             return _text([e.summary(max_body=2000) for e in emails])
 
-        # ── Email write tools ────────────────────────────────
+        # ── Email write tools ────────────────────────────────────
         elif name == "email_archive":
             jmap = await _get_jmap()
-            await jmap.archive(arguments["email_ids"])
-            return _text(f"Archived {len(arguments['email_ids'])} emails")
+            ids = _ensure_list(arguments["email_ids"])
+            await jmap.archive(ids)
+            return _text(f"Archived {len(ids)} emails")
 
         elif name == "email_trash":
             jmap = await _get_jmap()
-            await jmap.trash(arguments["email_ids"])
-            return _text(f"Trashed {len(arguments['email_ids'])} emails")
+            ids = _ensure_list(arguments["email_ids"])
+            await jmap.trash(ids)
+            return _text(f"Trashed {len(ids)} emails")
 
         elif name == "email_mark_read":
             jmap = await _get_jmap()
-            await jmap.mark_read(arguments["email_ids"])
-            return _text(f"Marked {len(arguments['email_ids'])} emails as read")
+            ids = _ensure_list(arguments["email_ids"])
+            await jmap.mark_read(ids)
+            return _text(f"Marked {len(ids)} emails as read")
 
         elif name == "email_draft":
             jmap = await _get_jmap()
@@ -377,16 +396,16 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
             )
             return _text({"email_id": email_id, "status": "sent"})
 
-        # ── Calendar tools ───────────────────────────────────
+        # ── Calendar tools ───────────────────────────────────────
         elif name == "calendar_today":
             cal = _get_caldav()
             events = cal.get_today()
-            return _text([e.summary_dict() for e in events])
+            return _text([e.summary_dict(local_tz=cal.local_tz) for e in events])
 
         elif name == "calendar_week":
             cal = _get_caldav()
             events = cal.get_week()
-            return _text([e.summary_dict() for e in events])
+            return _text([e.summary_dict(local_tz=cal.local_tz) for e in events])
 
         elif name == "calendar_events":
             cal = _get_caldav()
@@ -396,7 +415,7 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
                 start=start, end=end,
                 calendar_name=arguments.get("calendar"),
             )
-            return _text([e.summary_dict() for e in events])
+            return _text([e.summary_dict(local_tz=cal.local_tz) for e in events])
 
         elif name == "calendar_free":
             cal = _get_caldav()
@@ -419,9 +438,9 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
                 calendar_name=arguments.get("calendar"),
                 attendees=arguments.get("attendees"),
             )
-            return _text(event.summary_dict())
+            return _text(event.summary_dict(local_tz=cal.local_tz))
 
-        # ── Meta tools ───────────────────────────────────────
+        # ── Meta tools ───────────────────────────────────────────
         elif name == "courier_status":
             config = _get_config()
             state = _get_state()
@@ -452,7 +471,7 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
         return _text({"error": str(e), "tool": name})
 
 
-# ── Entry point ────────────────────────────────────────────────
+# ── Entry point ──────────────────────────────────────────────────────
 
 def main():
     """Run Courier as an MCP server over stdio."""

@@ -32,7 +32,19 @@ QUESTION_PATTERNS = re.compile(
 )
 
 NOREPLY_PATTERNS = re.compile(
-    r"(noreply|no-reply|donotreply|do-not-reply|notifications?@|alerts?@|updates?@|news@|newsletter@|marketing@)",
+    r"(noreply|no-reply|donotreply|do-not-reply|notifications?@|alerts?@|updates?@|news@|newsletter@|marketing@|promo(tions?)?@|offers?@|deals@|rewards@|digest@|mailer@|campaign@|bounce@|info@.*\.com)",
+    re.IGNORECASE,
+)
+
+# Domains that are almost always bulk/marketing — even if they don't match NOREPLY_PATTERNS
+BULK_DOMAINS = re.compile(
+    r"@(.*\.)?(skymiles|delta\.com|united\.com|aa\.com|marriott|hilton|hyatt|linkedin\.com|glassdoor|indeed|substack|mailchimp|sendgrid|constantcontact|hubspot|marketo)",
+    re.IGNORECASE,
+)
+
+# Cold outreach signals — sender patterns and subject keywords
+COLD_OUTREACH_PATTERNS = re.compile(
+    r"\b(raising capital|venture|invest(ment|or|ing)|pitch deck|funding|series [a-d]|angel|startup|partnership opportunity|business opportunity|quick question|intro call|mutual connect|reaching out|thought you.d be interested)\b",
     re.IGNORECASE,
 )
 
@@ -73,7 +85,21 @@ def classify_email(
     if NOREPLY_PATTERNS.search(email.from_address):
         return TriageResult(BULK, 0.9, f"sender pattern: {email.from_address}")
 
-    # ── Urgent signals ───────────────────────────────────────
+    if BULK_DOMAINS.search(email.from_address):
+        return TriageResult(BULK, 0.85, f"bulk domain: {email.from_address}")
+
+    # ── Cold outreach detection ─────────────────────────────
+    if COLD_OUTREACH_PATTERNS.search(subject_and_preview):
+        # Check contact history — if we've never emailed this person, it's cold outreach
+        is_known = False
+        if state and account_id:
+            signal = state.get_contact_signal(account_id, email.from_address)
+            if signal and signal.get("total_sent", 0) > 0:
+                is_known = True
+        if not is_known:
+            return TriageResult(BULK, 0.8, f"cold outreach: {email.subject[:50]}")
+
+    # ── Urgent signals ─────────────────────────────────────
     if URGENCY_KEYWORDS.search(subject_and_preview):
         match = URGENCY_KEYWORDS.search(subject_and_preview)
         return TriageResult(URGENT, 0.8, f"keyword: '{match.group()}'")
@@ -81,28 +107,34 @@ def classify_email(
     # ── Needs reply detection ────────────────────────────────
     # Direct question or explicit request in a short email (not a newsletter)
     if QUESTION_PATTERNS.search(email.body_text[:500]) and email.size < 50000:
-        # Boost confidence if from a known contact
+        # Check contact history — unknown senders with questions are fyi, not needs_reply
+        is_known = False
         confidence = 0.7
         if state and account_id:
             signal = state.get_contact_signal(account_id, email.from_address)
             if signal and signal.get("total_sent", 0) > 0:
+                is_known = True
                 confidence = 0.85  # We've replied to this person before
-        return TriageResult(NEEDS_REPLY, confidence, "contains question or request")
+        if is_known or email.in_reply_to:
+            # Known contact or active thread — this genuinely needs a reply
+            return TriageResult(NEEDS_REPLY, confidence, "contains question or request")
+        # Unknown sender with a question — demote to fyi (likely cold outreach or marketing)
+        return TriageResult(FYI, 0.5, "question from unknown sender")
 
-    # ── Calendar items ───────────────────────────────────────
+    # ── Calendar items ─────────────────────────────────────
     if CALENDAR_PATTERNS.search(subject_and_preview):
         return TriageResult(ACTIONABLE, 0.75, "calendar-related")
 
-    # ── Thread participation ─────────────────────────────────
+    # ── Thread participation ───────────────────────────────
     # If we're in the references/in-reply-to chain, it's at least actionable
     if email.in_reply_to and email.size < 50000:
         return TriageResult(ACTIONABLE, 0.6, "part of active thread")
 
-    # ── Flagged by user ──────────────────────────────────────
+    # ── Flagged by user ────────────────────────────────────
     if email.is_flagged:
         return TriageResult(ACTIONABLE, 0.9, "user-flagged")
 
-    # ── Default: FYI ─────────────────────────────────────────
+    # ── Default: FYI ───────────────────────────────────────
     return TriageResult(FYI, 0.5, "no strong signals detected")
 
 

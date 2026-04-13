@@ -7,6 +7,7 @@ import pytest
 from courier.triage import (
     ACTIONABLE,
     BULK,
+    COLD_OUTREACH_PATTERNS,
     FYI,
     NEEDS_REPLY,
     URGENT,
@@ -17,7 +18,22 @@ from courier.triage import (
 from tests.conftest import make_email
 
 
-# ── Bulk detection ──────────────────────────────────────────────────────
+class FakeState:
+    """Minimal StateStore stand-in for testing contact signals."""
+
+    def __init__(self, known_contacts=None):
+        self._known = known_contacts or {}
+
+    def get_contact_signal(self, account_id, address):
+        if address in self._known:
+            return {"total_sent": self._known[address]}
+        return None
+
+    def classify_email(self, *args, **kwargs):
+        pass
+
+
+# ── Bulk detection ──────────────────────────────────────────────────────────
 
 
 class TestBulkDetection:
@@ -45,13 +61,48 @@ class TestBulkDetection:
         e = make_email(from_address="alerts@monitoring.io")
         assert classify_email(e).classification == BULK
 
+    def test_promo_sender(self):
+        e = make_email(from_address="promotions@deals.com")
+        assert classify_email(e).classification == BULK
+
+    def test_digest_sender(self):
+        e = make_email(from_address="digest@weekly.io")
+        assert classify_email(e).classification == BULK
+
+    def test_bulk_domain_skymiles(self):
+        e = make_email(from_address="offers@skymiles.delta.com")
+        assert classify_email(e).classification == BULK
+
+    def test_bulk_domain_linkedin(self):
+        e = make_email(from_address="messages@linkedin.com")
+        assert classify_email(e).classification == BULK
+
+    def test_cold_outreach_raising_capital(self):
+        e = make_email(
+            from_address="stranger@startup.io",
+            subject="Raising capital for AI startup",
+            body_text="Would love to connect.",
+        )
+        assert classify_email(e).classification == BULK
+
+    def test_cold_outreach_known_contact_not_bulk(self):
+        """If we've emailed someone before, their outreach-style subject isn't auto-bulk."""
+        e = make_email(
+            from_address="friend@known.com",
+            subject="Raising capital for our joint project",
+            body_text="Quick update.",
+        )
+        state = FakeState(known_contacts={"friend@known.com": 3})
+        result = classify_email(e, state=state, account_id="test")
+        assert result.classification != BULK
+
     def test_normal_sender_not_bulk(self):
         e = make_email(from_address="colleague@company.com", body_text="No signals here.")
         result = classify_email(e)
         assert result.classification != BULK
 
 
-# ── Urgent detection ────────────────────────────────────────────────────
+# ── Urgent detection ────────────────────────────────────────────────────────
 
 
 class TestUrgentDetection:
@@ -64,7 +115,7 @@ class TestUrgentDetection:
         assert classify_email(e).classification == URGENT
 
     def test_urgency_in_preview(self):
-        e = make_email(preview="This is urgent \u2014 need response ASAP", body_text="Details here.")
+        e = make_email(preview="This is urgent — need response ASAP", body_text="Details here.")
         assert classify_email(e).classification == URGENT
 
     def test_bulk_takes_priority_over_urgent(self):
@@ -76,41 +127,56 @@ class TestUrgentDetection:
         assert classify_email(e).classification == BULK
 
 
-# ── Needs reply detection ───────────────────────────────────────────────
+# ── Needs reply detection ───────────────────────────────────────────────────
 
 
 class TestNeedsReplyDetection:
-    def test_question_mark_in_body(self):
+    def test_question_from_known_contact(self):
+        """Known contact asking a question → needs_reply."""
         e = make_email(body_text="Are you available Thursday?")
-        assert classify_email(e).classification == NEEDS_REPLY
+        state = FakeState(known_contacts={"alice@example.com": 5})
+        assert classify_email(e, state=state, account_id="test").classification == NEEDS_REPLY
 
-    def test_can_you_pattern(self):
+    def test_can_you_from_known_contact(self):
         e = make_email(body_text="Can you send me the latest deck?")
-        assert classify_email(e).classification == NEEDS_REPLY
+        state = FakeState(known_contacts={"alice@example.com": 2})
+        assert classify_email(e, state=state, account_id="test").classification == NEEDS_REPLY
 
-    def test_let_me_know_pattern(self):
+    def test_let_me_know_from_known_contact(self):
         e = make_email(body_text="Let me know if this works for you.")
+        state = FakeState(known_contacts={"alice@example.com": 1})
+        assert classify_email(e, state=state, account_id="test").classification == NEEDS_REPLY
+
+    def test_thoughts_in_active_thread(self):
+        """Question in an active thread (in_reply_to set) → needs_reply even without state."""
+        e = make_email(body_text="Thoughts?", in_reply_to="<prev@example.com>")
         assert classify_email(e).classification == NEEDS_REPLY
 
-    def test_thoughts_pattern(self):
-        e = make_email(body_text="Thoughts?")
-        assert classify_email(e).classification == NEEDS_REPLY
+    def test_question_from_unknown_sender_is_fyi(self):
+        """Unknown sender asking a question → fyi, not needs_reply."""
+        e = make_email(
+            from_address="stranger@random.com",
+            body_text="Are you interested in our product?",
+        )
+        result = classify_email(e)
+        assert result.classification == FYI
+        assert "unknown sender" in result.reason
 
     def test_large_email_not_needs_reply(self):
         """Big emails (newsletters) with questions shouldn't trigger needs_reply."""
         e = make_email(body_text="Can you believe it? " * 5000, size=100000)
-        assert classify_email(e).classification != NEEDS_REPLY
+        state = FakeState(known_contacts={"alice@example.com": 5})
+        assert classify_email(e, state=state, account_id="test").classification != NEEDS_REPLY
 
     def test_question_only_in_first_500_chars(self):
         """Question pattern only checked in first 500 chars of body."""
         body = "x" * 600 + " Can you help?"
         e = make_email(body_text=body, size=700)
-        # Question is past 500 chars — should NOT trigger needs_reply
         result = classify_email(e)
         assert result.classification != NEEDS_REPLY
 
 
-# ── Actionable detection ────────────────────────────────────────────────
+# ── Actionable detection ────────────────────────────────────────────────────
 
 
 class TestActionableDetection:
@@ -135,7 +201,7 @@ class TestActionableDetection:
         assert classify_email(e).classification == ACTIONABLE
 
 
-# ── FYI fallthrough ─────────────────────────────────────────────────────
+# ── FYI fallthrough ─────────────────────────────────────────────────────────
 
 
 class TestFyiDefault:
@@ -156,7 +222,7 @@ class TestFyiDefault:
         assert result.confidence == 0.5
 
 
-# ── Priority order ──────────────────────────────────────────────────────
+# ── Priority order ──────────────────────────────────────────────────────────
 
 
 class TestPriorityOrder:
@@ -169,18 +235,20 @@ class TestPriorityOrder:
         assert classify_email(e).classification == URGENT
 
 
-# ── Batch classification ────────────────────────────────────────────────
+# ── Batch classification ────────────────────────────────────────────────────
 
 
 class TestClassifyBatch:
     def test_batch_groups_correctly(self):
+        state = FakeState(known_contacts={"alice@example.com": 3})
         emails = [
             make_email(id="1", from_address="noreply@spam.com"),
             make_email(id="2", subject="URGENT help", body_text="No question."),
-            make_email(id="3", body_text="Can you help?"),
-            make_email(id="4", body_text="Just FYI.", in_reply_to=None, is_flagged=False),
+            make_email(id="3", body_text="Can you help?"),  # alice@example.com is known → needs_reply
+            make_email(id="4", body_text="Just FYI.", in_reply_to=None, is_flagged=False,
+                       from_address="unknown@other.com"),
         ]
-        buckets = classify_batch(emails)
+        buckets = classify_batch(emails, state=state, account_id="test")
         assert len(buckets[BULK]) == 1
         assert len(buckets[URGENT]) == 1
         assert len(buckets[NEEDS_REPLY]) == 1
@@ -198,7 +266,7 @@ class TestClassifyBatch:
         assert email.id == "1"
 
 
-# ── TriageResult ────────────────────────────────────────────────────────
+# ── TriageResult ──────────────────────────────────────────────────────────
 
 
 class TestTriageResult:

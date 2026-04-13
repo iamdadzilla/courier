@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -10,7 +11,7 @@ from courier.cal import CalDAVClient, Event
 from courier.config import AccountConfig
 
 
-# ── Event dataclass ─────────────────────────────────────────────────────
+# ── Event dataclass ─────────────────────────────────────────────────────────
 
 
 def make_event(**overrides) -> Event:
@@ -77,8 +78,60 @@ class TestEventProperties:
         )
         assert e.summary_dict()["all_day"] is True
 
+    def test_summary_dict_calendar_name(self):
+        e = make_event(calendar_name="Hi-Team")
+        assert e.summary_dict()["calendar"] == "Hi-Team"
 
-# ── _normalize_dt ───────────────────────────────────────────────────────
+
+# ── Timezone localization ────────────────────────────────────────────────────
+
+
+class TestTimezoneLocalization:
+    def test_summary_dict_localizes_to_ct(self):
+        """UTC event should be localized to Central Time in output."""
+        ct = ZoneInfo("America/Chicago")
+        e = make_event(
+            start=datetime(2026, 4, 14, 18, 0, tzinfo=timezone.utc),  # 1:00 PM CDT
+            end=datetime(2026, 4, 14, 19, 0, tzinfo=timezone.utc),    # 2:00 PM CDT
+        )
+        d = e.summary_dict(local_tz=ct)
+        assert "13:00:00-05:00" in d["start"]  # 1:00 PM CDT
+        assert "14:00:00-05:00" in d["end"]
+
+    def test_summary_dict_no_tz_stays_utc(self):
+        """Without local_tz, output stays UTC."""
+        e = make_event(
+            start=datetime(2026, 4, 14, 18, 0, tzinfo=timezone.utc),
+            end=datetime(2026, 4, 14, 19, 0, tzinfo=timezone.utc),
+        )
+        d = e.summary_dict()
+        assert "+00:00" in d["start"]
+
+    def test_all_day_not_localized(self):
+        """All-day events should not be timezone-shifted."""
+        ct = ZoneInfo("America/Chicago")
+        e = make_event(
+            start=datetime(2026, 4, 14, 0, 0, tzinfo=timezone.utc),
+            end=datetime(2026, 4, 15, 0, 0, tzinfo=timezone.utc),
+        )
+        d = e.summary_dict(local_tz=ct)
+        # Should still show midnight UTC, not shifted to previous day in CT
+        assert "2026-04-14T00:00:00" in d["start"]
+
+    def test_free_busy_localizes_output(self):
+        """free_busy should return times in local timezone."""
+        ct = ZoneInfo("America/Chicago")
+        acct = AccountConfig(account_id="x", provider="fastmail", api_token="x", timezone="America/Chicago")
+        c = CalDAVClient(acct)
+        c.get_events = lambda start=None, end=None, **kw: []
+        start = datetime(2026, 4, 14, 13, 0, tzinfo=timezone.utc)  # 8 AM CDT
+        end = datetime(2026, 4, 14, 23, 0, tzinfo=timezone.utc)    # 6 PM CDT
+        free = c.free_busy(start=start, end=end)
+        assert len(free) == 1
+        assert "-05:00" in free[0]["start"]  # CDT offset
+
+
+# ── _normalize_dt ─────────────────────────────────────────────────────────
 
 
 class TestNormalizeDt:
@@ -118,7 +171,7 @@ class TestNormalizeDt:
         assert result.tzinfo == timezone.utc
 
 
-# ── free_busy math ──────────────────────────────────────────────────────
+# ── free_busy math ────────────────────────────────────────────────────────
 
 
 class TestFreeBusy:

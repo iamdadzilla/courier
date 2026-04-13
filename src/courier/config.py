@@ -21,6 +21,7 @@ class AccountConfig:
     jmap_url: str = "https://api.fastmail.com/jmap/session"
     caldav_url: str = ""  # Auto-built from username for Fastmail
     username: str = ""
+    timezone: str = "America/Chicago"  # Local timezone for calendar output
 
 
 @dataclass
@@ -60,6 +61,7 @@ class CourierConfig:
                     "jmap_url": acct.jmap_url,
                     "caldav_url": acct.caldav_url,
                     "username": acct.username,
+                    "timezone": acct.timezone,
                 }
                 for aid, acct in self.accounts.items()
             },

@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import caldav
 from caldav.elements import dav
@@ -46,17 +47,29 @@ class Event:
             and self.end.hour == 0 and self.end.minute == 0
         )
 
-    def summary_dict(self) -> dict[str, Any]:
-        """Token-efficient representation for context windows."""
+    def summary_dict(self, local_tz: ZoneInfo | None = None) -> dict[str, Any]:
+        """Token-efficient representation for context windows.
+
+        If local_tz is provided, start/end are converted to that timezone
+        for human-friendly output. Otherwise UTC is used.
+        """
+        start = self.start
+        end = self.end
+        if local_tz and not self.is_all_day:
+            start = start.astimezone(local_tz)
+            end = end.astimezone(local_tz)
+
         result: dict[str, Any] = {
             "uid": self.uid,
             "summary": self.summary,
-            "start": self.start.isoformat(),
-            "end": self.end.isoformat(),
+            "start": start.isoformat(),
+            "end": end.isoformat(),
             "duration_min": self.duration_minutes,
         }
         if self.location:
             result["location"] = self.location
+        if self.calendar_name:
+            result["calendar"] = self.calendar_name
         if self.attendees:
             result["attendees"] = self.attendees
         if self.status and self.status != "CONFIRMED":
@@ -73,6 +86,8 @@ class CalDAVClient:
         self.account = account
         self._client: caldav.DAVClient | None = None
         self._calendar_home: Any | None = None
+        # Local timezone for output — defaults to America/Chicago (CT)
+        self.local_tz: ZoneInfo = ZoneInfo(getattr(account, "timezone", "America/Chicago"))
 
     def connect(self) -> None:
         """Connect to CalDAV server.
@@ -261,10 +276,12 @@ class CalDAVClient:
         start: datetime | None = None,
         end: datetime | None = None,
         slot_minutes: int = 30,
+        localize: bool = True,
     ) -> list[dict[str, Any]]:
         """Find free time slots in a date range.
 
         Returns list of free slots as {start, end, duration_min}.
+        If localize=True, times are converted to self.local_tz.
         """
         if start is None:
             start = datetime.now(timezone.utc)
@@ -286,15 +303,18 @@ class CalDAVClient:
                 merged.append((b_start, b_end))
 
         # Find gaps
+        tz = self.local_tz if localize else None
         free: list[dict[str, Any]] = []
         current = start
         for b_start, b_end in merged:
             if current < b_start:
                 gap_minutes = int((b_start - current).total_seconds() / 60)
                 if gap_minutes >= slot_minutes:
+                    s = current.astimezone(tz) if tz else current
+                    e = b_start.astimezone(tz) if tz else b_start
                     free.append({
-                        "start": current.isoformat(),
-                        "end": b_start.isoformat(),
+                        "start": s.isoformat(),
+                        "end": e.isoformat(),
                         "duration_min": gap_minutes,
                     })
             current = max(current, b_end)
@@ -302,9 +322,11 @@ class CalDAVClient:
         if current < end:
             gap_minutes = int((end - current).total_seconds() / 60)
             if gap_minutes >= slot_minutes:
+                s = current.astimezone(tz) if tz else current
+                e = end.astimezone(tz) if tz else end
                 free.append({
-                    "start": current.isoformat(),
-                    "end": end.isoformat(),
+                    "start": s.isoformat(),
+                    "end": e.isoformat(),
                     "duration_min": gap_minutes,
                 })
 
