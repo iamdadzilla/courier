@@ -21,7 +21,7 @@ from .jmap import JMAPClient
 from .state import StateStore
 from .triage import classify_batch
 
-# ── Server setup ─────────────────────────────────────────────────────────
+# ── Server setup ─────────────────────────────────────────────────────
 
 app = Server("courier")
 _config: CourierConfig | None = None
@@ -88,7 +88,7 @@ def _ensure_list(value: Any) -> list:
     return list(value)
 
 
-# ── Tool definitions ─────────────────────────────────────────────────────
+# ── Tool definitions ─────────────────────────────────────────────────
 
 TOOLS = [
     # Email - Read

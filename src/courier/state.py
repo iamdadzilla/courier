@@ -79,7 +79,7 @@ class StateStore:
     def _now(self) -> str:
         return datetime.now(timezone.utc).isoformat()
 
-    # ── Watermarks ───────────────────────────────────────────────
+    # ── Watermarks ───────────────────────────────────────────────────
 
     def get_watermark(self, account_id: str, mailbox_id: str) -> WatermarkInfo | None:
         """Get the watermark for a mailbox."""
@@ -106,7 +106,7 @@ class StateStore:
         )
         self._conn.commit()
 
-    # ── Triage ───────────────────────────────────────────────────
+    # ── Triage ───────────────────────────────────────────────────────
 
     def classify_email(
         self, account_id: str, email_id: str, classification: str,
@@ -149,7 +149,7 @@ class StateStore:
             ).fetchall()
         return [dict(r) for r in rows]
 
-    # ── Contact signals ────────────────────────────────────────────
+    # ── Contact signals ──────────────────────────────────────────────
 
     def update_contact_signal(
         self, account_id: str, email_address: str,

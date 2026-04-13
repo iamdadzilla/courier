@@ -14,7 +14,7 @@ def store(tmp_path) -> StateStore:
     s.close()
 
 
-# ── Watermarks ─────────────────────────────────────────────────────────
+# ── Watermarks ──────────────────────────────────────────────────────────────
 
 
 class TestWatermarks:
@@ -50,7 +50,7 @@ class TestWatermarks:
         assert store.get_watermark("acct2", "inbox").last_seen_date == "2026-04-13T14:00:00Z"
 
 
-# ── Triage classifications ────────────────────────────────────────────
+# ── Triage classifications ──────────────────────────────────────────────────
 
 
 class TestTriageStore:
@@ -85,7 +85,7 @@ class TestTriageStore:
         assert urgent[0]["email_id"] == "msg-001"
 
 
-# ── Contact signals ─────────────────────────────────────────────────────
+# ── Contact signals ─────────────────────────────────────────────────────────
 
 
 class TestContactSignals:
@@ -123,7 +123,7 @@ class TestContactSignals:
         assert top[0]["email_address"] == "user3@example.com"
 
 
-# ── Session state ───────────────────────────────────────────────────────
+# ── Session state ───────────────────────────────────────────────────────────
 
 
 class TestSessionState:

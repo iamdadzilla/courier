@@ -1,0 +1,116 @@
+# Courier triage rules — default ruleset
+#
+# These rules ship with Courier. To customize, create:
+#   ~/.config/courier/triage-rules.yaml
+#
+# Your file is MERGED with these defaults:
+#   - "sender_overrides" are additive (yours + defaults)
+#   - "rules" replace defaults entirely if you define any
+#   - To tweak one pattern, copy the full rules list and edit
+#
+# Rule evaluation order: rules are checked top-to-bottom.
+# First match wins. If nothing matches, classification is "fyi".
+
+# ── Sender overrides ────────────────────────────────────────────
+# Quick way to force classification for specific senders.
+# Checked BEFORE rules. Exact match on email address.
+sender_overrides: {}
+  # Examples:
+  # "ceo@mycompany.com": { classification: urgent, reason: "VIP sender" }
+  # "deals@spammy.com": { classification: bulk, reason: "always bulk" }
+
+# ── Rules ────────────────────────────────────────────────────────
+# Each rule has:
+#   name:            Human-readable label (for logs/debugging)
+#   classification:  urgent | needs_reply | actionable | fyi | bulk
+#   confidence:      0.0–1.0
+#   reason:          Template string (supports {match} for regex capture)
+#
+# Match conditions (all optional, but at least one required):
+#   from_pattern:    Regex matched against sender address
+#   subject_pattern: Regex matched against subject + preview
+#   body_pattern:    Regex matched against first 500 chars of body
+#   domain_pattern:  Regex matched against sender address (for domain-level matching)
+#
+# Guards (optional):
+#   requires_known_contact: true  — only match if we've sent to this person before
+#   requires_unknown_contact: true — only match if we've NEVER sent to this person
+#   max_size: 50000              — only match if email size < this
+#   requires_thread: true        — only match if email is part of a thread (in_reply_to set)
+#   requires_flagged: true       — only match if email is user-flagged
+
+rules:
+  # ── Bulk detection (check first — most emails are bulk) ──────
+  - name: noreply-sender
+    classification: bulk
+    confidence: 0.9
+    reason: "sender pattern: {from}"
+    from_pattern: "(noreply|no-reply|donotreply|do-not-reply|notifications?@|alerts?@|updates?@|news@|newsletter@|marketing@|promo(tions?)?@|offers?@|deals@|rewards@|digest@|mailer@|campaign@|bounce@|info@.*\\.com)"
+
+  - name: bulk-domain
+    classification: bulk
+    confidence: 0.85
+    reason: "bulk domain: {from}"
+    domain_pattern: "@(.*\\.)?(skymiles|delta\\.com|united\\.com|aa\\.com|marriott|hilton|hyatt|linkedin\\.com|glassdoor|indeed|substack|mailchimp|sendgrid|constantcontact|hubspot|marketo)"
+
+  # ── Cold outreach (before urgent — unknown senders pitching) ──
+  - name: cold-outreach
+    classification: bulk
+    confidence: 0.8
+    reason: "cold outreach: {subject_short}"
+    subject_pattern: "\\b(raising capital|venture|invest(ment|or|ing)|pitch deck|funding|series [a-d]|angel|startup|partnership opportunity|business opportunity|quick question|intro call|mutual connect|reaching out|thought you.d be interested)\\b"
+    requires_unknown_contact: true
+
+  # ── Urgent signals ────────────────────────────────────────────
+  - name: urgency-keywords
+    classification: urgent
+    confidence: 0.8
+    reason: "keyword: '{match}'"
+    subject_pattern: "\\b(urgent|asap|emergency|critical|deadline|by eod|by end of day|time.?sensitive|immediate)\\b"
+
+  # ── Needs reply (question/request from known contact) ─────────
+  - name: question-known-contact
+    classification: needs_reply
+    confidence: 0.85
+    reason: "contains question or request"
+    body_pattern: "(\\?|can you|could you|would you|will you|please .+|let me know|thoughts\\??|feedback\\??|your take)"
+    requires_known_contact: true
+    max_size: 50000
+
+  - name: question-active-thread
+    classification: needs_reply
+    confidence: 0.7
+    reason: "contains question or request"
+    body_pattern: "(\\?|can you|could you|would you|will you|please .+|let me know|thoughts\\??|feedback\\??|your take)"
+    requires_thread: true
+    max_size: 50000
+
+  - name: question-unknown-sender
+    classification: fyi
+    confidence: 0.5
+    reason: "question from unknown sender"
+    body_pattern: "(\\?|can you|could you|would you|will you|please .+|let me know|thoughts\\??|feedback\\??|your take)"
+    requires_unknown_contact: true
+    max_size: 50000
+
+  # ── Calendar items ────────────────────────────────────────────
+  - name: calendar-related
+    classification: actionable
+    confidence: 0.75
+    reason: "calendar-related"
+    subject_pattern: "(invitation|invite|calendar|\\.ics|accepted|declined|tentative|rsvp)"
+
+  # ── Thread participation ──────────────────────────────────────
+  - name: active-thread
+    classification: actionable
+    confidence: 0.6
+    reason: "part of active thread"
+    requires_thread: true
+    max_size: 50000
+
+  # ── Flagged by user ───────────────────────────────────────────
+  - name: user-flagged
+    classification: actionable
+    confidence: 0.9
+    reason: "user-flagged"
+    requires_flagged: true

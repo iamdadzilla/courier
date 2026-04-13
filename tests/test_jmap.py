@@ -8,7 +8,7 @@ from courier.jmap import Email, JMAPClient
 from tests.conftest import make_email
 
 
-# ── _normalize_utcdate ──────────────────────────────────────────────────
+# ── _normalize_utcdate ──────────────────────────────────────────────────────
 
 
 class TestNormalizeUtcdate:
@@ -36,7 +36,7 @@ class TestNormalizeUtcdate:
         assert JMAPClient._normalize_utcdate(val) == val
 
 
-# ── _parse_email ────────────────────────────────────────────────────────
+# ── _parse_email ────────────────────────────────────────────────────────────
 
 
 class TestParseEmail:
@@ -119,7 +119,7 @@ class TestParseEmail:
         assert e.cc == []
 
 
-# ── Email.summary() ────────────────────────────────────────────────────
+# ── Email.summary() ────────────────────────────────────────────────────────
 
 
 class TestEmailSummary:
