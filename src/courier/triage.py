@@ -30,7 +30,8 @@ __all__ = [
     "classify_email", "classify_batch", "load_rules",
 ]
 
-# Lazy-loaded default ruleset (loaded once, reused)
+# Lazy-loaded default ruleset (loaded once, reused).
+# Intentionally never invalidated — rule file changes require process restart.
 _default_ruleset: TriageRuleset | None = None
 
 

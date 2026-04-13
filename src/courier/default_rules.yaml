@@ -26,7 +26,8 @@ sender_overrides: {}
 #   confidence:      0.0–1.0
 #   reason:          Template string (supports {match} for regex capture)
 #
-# Match conditions (all optional, but at least one required):
+# Match conditions (all optional, but at least one required).
+# When multiple patterns are specified, ALL must match (AND logic).
 #   from_pattern:    Regex matched against sender address
 #   subject_pattern: Regex matched against subject + preview
 #   body_pattern:    Regex matched against first 500 chars of body

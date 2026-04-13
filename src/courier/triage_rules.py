@@ -19,6 +19,7 @@ from .state import StateStore
 # ── Constants ──────────────────────────────────────────────────────
 
 VALID_CLASSIFICATIONS = {"urgent", "needs_reply", "actionable", "fyi", "bulk"}
+FYI_DEFAULT = "fyi"
 
 DEFAULT_RULES_PATH = Path(__file__).parent / "default_rules.yaml"
 USER_RULES_PATH = Path.home() / ".config" / "courier" / "triage-rules.yaml"
@@ -303,7 +304,7 @@ def classify_email(
         if not _check_guards(rule, email, is_known):
             continue
 
-        # Check match conditions — need at least one pattern to match
+        # Check match conditions — ALL specified patterns must match (AND logic)
         matched = False
         last_match: re.Match | None = None
 
@@ -363,9 +364,6 @@ def classify_email(
     # ── Step 3: Default fallthrough ───────────────────────────────
     return TriageResult(FYI_DEFAULT, 0.5, "no strong signals detected")
 
-
-# Constant for default classification
-FYI_DEFAULT = "fyi"
 
 
 def classify_batch(
