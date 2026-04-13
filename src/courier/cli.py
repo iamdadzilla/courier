@@ -1,4 +1,4 @@
-"""Courier CLI for testing and debugging.
+"""Courier CLI — for testing and debugging.
 
 Usage:
     courier setup              Configure Fastmail account
@@ -32,24 +32,34 @@ def _print_json(data):
 
 
 async def cmd_setup(args):
-    print("Courier Setup - Fastmail Account")
+    """Interactive account setup."""
+    print("Courier Setup \u2014 Fastmail Account")
     print("=" * 40)
     print()
-    print("You'll need a Fastmail API token.")
-    print("Get one at: https://www.fastmail.com/settings/security/tokens")
-    print("Required scopes: Mail, Contacts (optional), Calendars")
+    print("You'll need TWO credentials from Fastmail:")
+    print()
+    print("1. API token (for email/JMAP):")
+    print("   Settings \u2192 Privacy & Security \u2192 API tokens")
+    print("   Scope: Mail (+ Contacts if desired)")
+    print()
+    print("2. App password (for calendar/CalDAV):")
+    print("   Settings \u2192 Privacy & Security \u2192 Third-party apps")
+    print("   Create new \u2192 any name, allow CalDAV access")
     print()
 
     username = input("Fastmail username (email): ").strip()
-    token = getpass.getpass("API token: ").strip()
+    token = getpass.getpass("API token (for email): ").strip()
+    app_pw = getpass.getpass("App password (for calendar): ").strip()
 
     account = AccountConfig(
         account_id="fastmail",
         provider="fastmail",
         api_token=token,
+        app_password=app_pw,
         username=username,
     )
 
+    # Test connection
     print("\nTesting JMAP connection...")
     client = JMAPClient(account)
     try:
@@ -62,6 +72,20 @@ async def cmd_setup(args):
         print(f"  Failed: {e}")
         return
 
+    # Test CalDAV connection
+    if app_pw:
+        print("\nTesting CalDAV connection...")
+        from .cal import CalDAVClient
+        cal_client = CalDAVClient(account)
+        try:
+            cal_client.connect()
+            calendars = cal_client.list_calendars()
+            print(f"  Connected. Found {len(calendars)} calendars")
+        except Exception as e:
+            print(f"  Failed: {e}")
+            print("  Calendar features won't work until this is fixed.")
+
+    # Save config
     config = CourierConfig(
         accounts={"fastmail": account},
         default_account="fastmail",
@@ -72,6 +96,7 @@ async def cmd_setup(args):
 
 
 async def cmd_inbox(args):
+    """Show triaged inbox."""
     config = CourierConfig.load()
     account = config.get_account()
     state = StateStore(config.db_path)
@@ -89,8 +114,8 @@ async def cmd_inbox(args):
                 print(f"  {classification.upper()} ({len(items)})")
                 print(f"{'=' * 60}")
                 for email, triage in items:
-                    flag = "*" if email.is_flagged else " "
-                    unread = "o" if email.is_unread else " "
+                    flag = "\u2605" if email.is_flagged else " "
+                    unread = "\u25cf" if email.is_unread else " "
                     print(f"  {unread}{flag} {email.from_name or email.from_address}")
                     print(f"     {email.subject}")
                     print(f"     {email.date[:16]}  [{triage.reason}]")
@@ -101,6 +126,7 @@ async def cmd_inbox(args):
 
 
 async def cmd_new(args):
+    """Show new emails since last check."""
     config = CourierConfig.load()
     account = config.get_account()
     state = StateStore(config.db_path)
@@ -126,7 +152,7 @@ async def cmd_new(args):
 
         print(f"{len(emails)} new email(s)\n")
         for e in emails:
-            unread = "o" if e.is_unread else " "
+            unread = "\u25cf" if e.is_unread else " "
             print(f"  {unread} {e.from_name or e.from_address}: {e.subject}")
             print(f"     {e.date[:16]}  id:{e.id}")
             print()
@@ -135,6 +161,7 @@ async def cmd_new(args):
 
 
 async def cmd_search(args):
+    """Search emails."""
     config = CourierConfig.load()
     account = config.get_account()
 
@@ -152,6 +179,7 @@ async def cmd_search(args):
 
 
 async def cmd_read(args):
+    """Read a specific email."""
     config = CourierConfig.load()
     account = config.get_account()
 
@@ -163,11 +191,12 @@ async def cmd_read(args):
             print(f"CC: {', '.join(email.cc)}")
         print(f"Subject: {email.subject}")
         print(f"Date: {email.date}")
-        print("-" * 60)
+        print(f"{'\u2500' * 60}")
         print(email.body_text)
 
 
 async def cmd_today(args):
+    """Show today's calendar."""
     from .cal import CalDAVClient
 
     config = CourierConfig.load()
@@ -180,20 +209,21 @@ async def cmd_today(args):
         print("No events today.")
         return
 
-    print(f"Today - {len(events)} event(s)\n")
+    print(f"Today \u2014 {len(events)} event(s)\n")
     for e in events:
         if e.is_all_day:
             print(f"  ALL DAY  {e.summary}")
         else:
             start = e.start.strftime("%H:%M")
             end = e.end.strftime("%H:%M")
-            print(f"  {start}-{end}  {e.summary} ({e.duration_minutes}min)")
+            print(f"  {start}\u2013{end}  {e.summary} ({e.duration_minutes}min)")
         if e.location:
-            print(f"           Location: {e.location}")
+            print(f"           \ud83d\udccd {e.location}")
         print()
 
 
 async def cmd_week(args):
+    """Show this week's calendar."""
     from .cal import CalDAVClient
 
     config = CourierConfig.load()
@@ -211,19 +241,20 @@ async def cmd_week(args):
         day = e.start.strftime("%A %b %d")
         if day != current_day:
             current_day = day
-            print(f"\n{'-' * 40}")
+            print(f"\n{'\u2500' * 40}")
             print(f"  {day}")
-            print(f"{'-' * 40}")
+            print(f"{'\u2500' * 40}")
 
         if e.is_all_day:
             print(f"  ALL DAY  {e.summary}")
         else:
             start = e.start.strftime("%H:%M")
             end = e.end.strftime("%H:%M")
-            print(f"  {start}-{end}  {e.summary}")
+            print(f"  {start}\u2013{end}  {e.summary}")
 
 
 async def cmd_free(args):
+    """Find free time slots."""
     from .cal import CalDAVClient
     from datetime import datetime, timezone
 
@@ -237,14 +268,15 @@ async def cmd_free(args):
         print("No free slots found.")
         return
 
-    print(f"Free slots (>={args.min_minutes}min):\n")
+    print(f"Free slots (\u2265{args.min_minutes}min):\n")
     for s in slots:
         start = datetime.fromisoformat(s["start"]).strftime("%a %b %d %H:%M")
         end = datetime.fromisoformat(s["end"]).strftime("%H:%M")
-        print(f"  {start}-{end}  ({s['duration_min']}min)")
+        print(f"  {start}\u2013{end}  ({s['duration_min']}min)")
 
 
 async def cmd_status(args):
+    """Show connection status."""
     config = CourierConfig.load()
     state = StateStore(config.db_path)
 
@@ -257,6 +289,7 @@ async def cmd_status(args):
         print(f"  Provider: {account.provider}")
         print(f"  Username: {account.username}")
 
+        # Test JMAP
         try:
             client = JMAPClient(account)
             session = await client.connect()
@@ -266,8 +299,9 @@ async def cmd_status(args):
             print(f"  JMAP: connected (account {session.account_id}, {inbox_count} emails)")
             await client.close()
         except Exception as e:
-            print(f"  JMAP: error - {e}")
+            print(f"  JMAP: error \u2014 {e}")
 
+        # Watermark info
         wm = state.get_watermark(aid, "inbox")
         if wm:
             print(f"  Last email check: {wm.last_seen_date}")
@@ -280,33 +314,43 @@ async def cmd_status(args):
 def main():
     parser = argparse.ArgumentParser(
         prog="courier",
-        description="Courier - AI-native email & calendar client",
+        description="Courier \u2014 AI-native email & calendar client",
     )
     sub = parser.add_subparsers(dest="command")
 
+    # setup
     sub.add_parser("setup", help="Configure Fastmail account")
 
+    # inbox
     p = sub.add_parser("inbox", help="Show triaged inbox")
     p.add_argument("-n", "--limit", type=int, default=50)
     p.add_argument("-u", "--unread", action="store_true")
 
+    # new
     p = sub.add_parser("new", help="New emails since last check")
     p.add_argument("-n", "--limit", type=int, default=50)
 
+    # search
     p = sub.add_parser("search", help="Search emails")
     p.add_argument("query", nargs="?")
     p.add_argument("-f", "--from-addr")
     p.add_argument("-n", "--limit", type=int, default=50)
 
+    # read
     p = sub.add_parser("read", help="Read an email")
     p.add_argument("email_id")
 
+    # today
     sub.add_parser("today", help="Today's calendar")
+
+    # week
     sub.add_parser("week", help="This week's calendar")
 
+    # free
     p = sub.add_parser("free", help="Find free time slots")
     p.add_argument("-m", "--min-minutes", type=int, default=30)
 
+    # status
     sub.add_parser("status", help="Connection status")
 
     args = parser.parse_args()

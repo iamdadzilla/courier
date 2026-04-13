@@ -20,7 +20,7 @@ class WatermarkInfo:
 
     account_id: str
     mailbox_id: str
-    last_seen_date: str
+    last_seen_date: str  # ISO 8601
     last_seen_email_id: str
     updated_at: str
 
@@ -36,6 +36,7 @@ class StateStore:
         self._init_schema()
 
     def _init_schema(self) -> None:
+        """Create tables if they don't exist."""
         self._conn.executescript("""
             CREATE TABLE IF NOT EXISTS watermarks (
                 account_id TEXT NOT NULL,
@@ -78,7 +79,10 @@ class StateStore:
     def _now(self) -> str:
         return datetime.now(timezone.utc).isoformat()
 
+    # ── Watermarks ───────────────────────────────────────────────
+
     def get_watermark(self, account_id: str, mailbox_id: str) -> WatermarkInfo | None:
+        """Get the watermark for a mailbox."""
         row = self._conn.execute(
             "SELECT * FROM watermarks WHERE account_id = ? AND mailbox_id = ?",
             (account_id, mailbox_id),
@@ -90,6 +94,7 @@ class StateStore:
     def set_watermark(
         self, account_id: str, mailbox_id: str, last_seen_date: str, last_seen_email_id: str = ""
     ) -> None:
+        """Update the watermark for a mailbox."""
         self._conn.execute(
             """INSERT INTO watermarks (account_id, mailbox_id, last_seen_date, last_seen_email_id, updated_at)
             VALUES (?, ?, ?, ?, ?)
@@ -101,10 +106,13 @@ class StateStore:
         )
         self._conn.commit()
 
+    # ── Triage ───────────────────────────────────────────────────
+
     def classify_email(
         self, account_id: str, email_id: str, classification: str,
         confidence: float = 1.0, reason: str = ""
     ) -> None:
+        """Store triage classification for an email."""
         self._conn.execute(
             """INSERT INTO triage (account_id, email_id, classification, confidence, reason, created_at)
             VALUES (?, ?, ?, ?, ?, ?)
@@ -118,6 +126,7 @@ class StateStore:
         self._conn.commit()
 
     def get_classification(self, account_id: str, email_id: str) -> dict[str, Any] | None:
+        """Get triage classification for an email."""
         row = self._conn.execute(
             "SELECT * FROM triage WHERE account_id = ? AND email_id = ?",
             (account_id, email_id),
@@ -127,6 +136,7 @@ class StateStore:
     def get_classified_emails(
         self, account_id: str, classification: str | None = None
     ) -> list[dict[str, Any]]:
+        """Get all classified emails, optionally filtered by classification."""
         if classification:
             rows = self._conn.execute(
                 "SELECT * FROM triage WHERE account_id = ? AND classification = ? ORDER BY created_at DESC",
@@ -139,10 +149,13 @@ class StateStore:
             ).fetchall()
         return [dict(r) for r in rows]
 
+    # ── Contact signals ────────────────────────────────────────────
+
     def update_contact_signal(
         self, account_id: str, email_address: str,
         received: bool = False, sent: bool = False
     ) -> None:
+        """Increment contact signal counters."""
         now = self._now()
         self._conn.execute(
             """INSERT INTO contact_signals
@@ -165,6 +178,7 @@ class StateStore:
         self._conn.commit()
 
     def get_contact_signal(self, account_id: str, email_address: str) -> dict[str, Any] | None:
+        """Get contact signal data."""
         row = self._conn.execute(
             "SELECT * FROM contact_signals WHERE account_id = ? AND email_address = ?",
             (account_id, email_address),
@@ -172,6 +186,7 @@ class StateStore:
         return dict(row) if row else None
 
     def get_top_contacts(self, account_id: str, limit: int = 20) -> list[dict[str, Any]]:
+        """Get most-interacted-with contacts."""
         rows = self._conn.execute(
             """SELECT *, (total_received + total_sent) as total_interactions
             FROM contact_signals WHERE account_id = ?
@@ -180,7 +195,10 @@ class StateStore:
         ).fetchall()
         return [dict(r) for r in rows]
 
+    # ── Session state (generic key-value) ────────────────────────────
+
     def get_state(self, key: str) -> Any:
+        """Get a session state value."""
         row = self._conn.execute(
             "SELECT value FROM session_state WHERE key = ?", (key,)
         ).fetchone()
@@ -189,6 +207,7 @@ class StateStore:
         return json.loads(row["value"])
 
     def set_state(self, key: str, value: Any) -> None:
+        """Set a session state value."""
         self._conn.execute(
             """INSERT INTO session_state (key, value, updated_at) VALUES (?, ?, ?)
             ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at""",
@@ -197,4 +216,5 @@ class StateStore:
         self._conn.commit()
 
     def close(self) -> None:
+        """Close the database connection."""
         self._conn.close()

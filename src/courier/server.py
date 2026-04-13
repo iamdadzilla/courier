@@ -21,6 +21,8 @@ from .jmap import JMAPClient
 from .state import StateStore
 from .triage import classify_batch
 
+# ── Server setup ─────────────────────────────────────────────────
+
 app = Server("courier")
 _config: CourierConfig | None = None
 _jmap: JMAPClient | None = None
@@ -64,28 +66,194 @@ def _get_caldav() -> CalDAVClient:
 
 
 def _text(data: Any) -> list[TextContent]:
+    """Wrap data as MCP text content."""
     if isinstance(data, str):
         return [TextContent(type="text", text=data)]
     return [TextContent(type="text", text=json.dumps(data, indent=2, default=str))]
 
 
+# ── Tool definitions ─────────────────────────────────────────────
+
 TOOLS = [
-    Tool(name="email_inbox", description="Get inbox emails, triaged by priority. Returns emails grouped as: urgent, needs_reply, actionable, fyi, bulk.", inputSchema={"type": "object", "properties": {"limit": {"type": "integer", "default": 50}, "unread_only": {"type": "boolean", "default": False}}}),
-    Tool(name="email_new", description="Get emails received since last check (watermark-based).", inputSchema={"type": "object", "properties": {"limit": {"type": "integer", "default": 50}}}),
-    Tool(name="email_search", description="Search emails with flexible filters.", inputSchema={"type": "object", "properties": {"query": {"type": "string"}, "from": {"type": "string"}, "subject": {"type": "string"}, "after": {"type": "string"}, "before": {"type": "string"}, "limit": {"type": "integer", "default": 50}}}),
-    Tool(name="email_read", description="Read a specific email by ID.", inputSchema={"type": "object", "properties": {"email_id": {"type": "string"}}, "required": ["email_id"]}),
-    Tool(name="email_thread", description="Get all emails in a thread.", inputSchema={"type": "object", "properties": {"thread_id": {"type": "string"}}, "required": ["thread_id"]}),
-    Tool(name="email_archive", description="Archive emails (batch).", inputSchema={"type": "object", "properties": {"email_ids": {"type": "array", "items": {"type": "string"}}}, "required": ["email_ids"]}),
-    Tool(name="email_trash", description="Trash emails (batch).", inputSchema={"type": "object", "properties": {"email_ids": {"type": "array", "items": {"type": "string"}}}, "required": ["email_ids"]}),
-    Tool(name="email_mark_read", description="Mark emails as read (batch).", inputSchema={"type": "object", "properties": {"email_ids": {"type": "array", "items": {"type": "string"}}}, "required": ["email_ids"]}),
-    Tool(name="email_draft", description="Create a draft email.", inputSchema={"type": "object", "properties": {"to": {"type": "array", "items": {"type": "object"}}, "subject": {"type": "string"}, "body": {"type": "string"}, "cc": {"type": "array", "items": {"type": "object"}}}, "required": ["to", "subject", "body"]}),
-    Tool(name="email_send", description="Send an email immediately.", inputSchema={"type": "object", "properties": {"to": {"type": "array", "items": {"type": "object"}}, "subject": {"type": "string"}, "body": {"type": "string"}, "cc": {"type": "array", "items": {"type": "object"}}}, "required": ["to", "subject", "body"]}),
-    Tool(name="calendar_today", description="Get today's calendar events.", inputSchema={"type": "object", "properties": {}}),
-    Tool(name="calendar_week", description="Get this week's calendar events.", inputSchema={"type": "object", "properties": {}}),
-    Tool(name="calendar_events", description="Get calendar events in a date range.", inputSchema={"type": "object", "properties": {"start": {"type": "string"}, "end": {"type": "string"}, "calendar": {"type": "string"}}}),
-    Tool(name="calendar_free", description="Find free time slots.", inputSchema={"type": "object", "properties": {"start": {"type": "string"}, "end": {"type": "string"}, "slot_minutes": {"type": "integer", "default": 30}}}),
-    Tool(name="calendar_create", description="Create a calendar event.", inputSchema={"type": "object", "properties": {"summary": {"type": "string"}, "start": {"type": "string"}, "end": {"type": "string"}, "location": {"type": "string"}, "description": {"type": "string"}, "calendar": {"type": "string"}, "attendees": {"type": "array", "items": {"type": "string"}}}, "required": ["summary", "start", "end"]}),
-    Tool(name="courier_status", description="Get Courier connection status and watermark state.", inputSchema={"type": "object", "properties": {}}),
+    # Email - Read
+    Tool(
+        name="email_inbox",
+        description="Get inbox emails, triaged by priority. Returns emails grouped as: urgent, needs_reply, actionable, fyi, bulk.",
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "limit": {"type": "integer", "description": "Max emails to fetch", "default": 50},
+                "unread_only": {"type": "boolean", "description": "Only unread emails", "default": False},
+            },
+        },
+    ),
+    Tool(
+        name="email_new",
+        description="Get emails received since last check (watermark-based). First call returns recent emails and sets watermark.",
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "limit": {"type": "integer", "default": 50},
+            },
+        },
+    ),
+    Tool(
+        name="email_search",
+        description="Search emails with flexible filters.",
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Full-text search query"},
+                "from": {"type": "string", "description": "Filter by sender address"},
+                "subject": {"type": "string", "description": "Filter by subject"},
+                "after": {"type": "string", "description": "After date (ISO 8601)"},
+                "before": {"type": "string", "description": "Before date (ISO 8601)"},
+                "limit": {"type": "integer", "default": 50},
+            },
+        },
+    ),
+    Tool(
+        name="email_read",
+        description="Read a specific email by ID. Returns full body text.",
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "email_id": {"type": "string", "description": "Email ID"},
+            },
+            "required": ["email_id"],
+        },
+    ),
+    Tool(
+        name="email_thread",
+        description="Get all emails in a thread, chronologically ordered.",
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "thread_id": {"type": "string", "description": "Thread ID"},
+            },
+            "required": ["thread_id"],
+        },
+    ),
+    # Email - Write
+    Tool(
+        name="email_archive",
+        description="Archive emails (batch). Moves to Archive mailbox.",
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "email_ids": {"type": "array", "items": {"type": "string"}, "description": "Email IDs to archive"},
+            },
+            "required": ["email_ids"],
+        },
+    ),
+    Tool(
+        name="email_trash",
+        description="Trash emails (batch).",
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "email_ids": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": ["email_ids"],
+        },
+    ),
+    Tool(
+        name="email_mark_read",
+        description="Mark emails as read (batch).",
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "email_ids": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": ["email_ids"],
+        },
+    ),
+    Tool(
+        name="email_draft",
+        description="Create a draft email.",
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "to": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}, "email": {"type": "string"}}}},
+                "subject": {"type": "string"},
+                "body": {"type": "string"},
+                "cc": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}, "email": {"type": "string"}}}},
+            },
+            "required": ["to", "subject", "body"],
+        },
+    ),
+    Tool(
+        name="email_send",
+        description="Send an email immediately.",
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "to": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}, "email": {"type": "string"}}}},
+                "subject": {"type": "string"},
+                "body": {"type": "string"},
+                "cc": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}, "email": {"type": "string"}}}},
+            },
+            "required": ["to", "subject", "body"],
+        },
+    ),
+    # Calendar
+    Tool(
+        name="calendar_today",
+        description="Get today's calendar events, sorted chronologically.",
+        inputSchema={"type": "object", "properties": {}},
+    ),
+    Tool(
+        name="calendar_week",
+        description="Get this week's calendar events (next 7 days).",
+        inputSchema={"type": "object", "properties": {}},
+    ),
+    Tool(
+        name="calendar_events",
+        description="Get calendar events in a date range.",
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "start": {"type": "string", "description": "Start date (ISO 8601)"},
+                "end": {"type": "string", "description": "End date (ISO 8601)"},
+                "calendar": {"type": "string", "description": "Calendar name filter"},
+            },
+        },
+    ),
+    Tool(
+        name="calendar_free",
+        description="Find free time slots in a date range.",
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "start": {"type": "string", "description": "Start date (ISO 8601)"},
+                "end": {"type": "string", "description": "End date (ISO 8601)"},
+                "slot_minutes": {"type": "integer", "description": "Minimum slot duration in minutes", "default": 30},
+            },
+        },
+    ),
+    Tool(
+        name="calendar_create",
+        description="Create a calendar event.",
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "summary": {"type": "string"},
+                "start": {"type": "string", "description": "Start datetime (ISO 8601)"},
+                "end": {"type": "string", "description": "End datetime (ISO 8601)"},
+                "location": {"type": "string"},
+                "description": {"type": "string"},
+                "calendar": {"type": "string", "description": "Calendar name"},
+                "attendees": {"type": "array", "items": {"type": "string"}, "description": "Attendee email addresses"},
+            },
+            "required": ["summary", "start", "end"],
+        },
+    ),
+    # Meta
+    Tool(
+        name="courier_status",
+        description="Get Courier connection status, account info, and watermark state.",
+        inputSchema={"type": "object", "properties": {}},
+    ),
 ]
 
 
@@ -97,17 +265,24 @@ async def list_tools() -> list[Tool]:
 @app.call_tool()
 async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
     try:
+        # ── Email read tools ─────────────────────────────────
         if name == "email_inbox":
             jmap = await _get_jmap()
             state = _get_state()
-            emails = await jmap.list_emails(limit=arguments.get("limit", 50))
+            limit = arguments.get("limit", 50)
+            emails = await jmap.list_emails(limit=limit)
+
             if arguments.get("unread_only"):
                 emails = [e for e in emails if e.is_unread]
+
             buckets = classify_batch(emails, state, jmap.session.account_id)
             result = {}
             for classification, items in buckets.items():
                 if items:
-                    result[classification] = [{**e.summary(), "triage_reason": t.reason} for e, t in items]
+                    result[classification] = [
+                        {**e.summary(), "triage_reason": t.reason}
+                        for e, t in items
+                    ]
             return _text(result)
 
         elif name == "email_new":
@@ -115,28 +290,44 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
             state = _get_state()
             account_id = jmap.session.account_id
             inbox_id = await jmap.get_mailbox_id("inbox")
+
             watermark = state.get_watermark(account_id, inbox_id)
-            emails = await jmap.list_emails(mailbox_id=inbox_id, limit=arguments.get("limit", 50))
+            emails = await jmap.list_emails(
+                mailbox_id=inbox_id,
+                limit=arguments.get("limit", 50),
+            )
+
             if watermark:
+                # Filter to only emails after watermark
                 emails = [e for e in emails if e.date > watermark.last_seen_date]
+
+            # Update watermark
             if emails:
                 newest = max(emails, key=lambda e: e.date)
                 state.set_watermark(account_id, inbox_id, newest.date, newest.id)
+
             if not emails:
                 return _text({"new_emails": 0, "message": "No new emails since last check"})
+
             buckets = classify_batch(emails, state, account_id)
             result = {"new_emails": len(emails)}
             for classification, items in buckets.items():
                 if items:
-                    result[classification] = [{**e.summary(), "triage_reason": t.reason} for e, t in items]
+                    result[classification] = [
+                        {**e.summary(), "triage_reason": t.reason}
+                        for e, t in items
+                    ]
             return _text(result)
 
         elif name == "email_search":
             jmap = await _get_jmap()
             emails = await jmap.search_emails(
-                query=arguments.get("query"), from_addr=arguments.get("from"),
-                subject=arguments.get("subject"), after=arguments.get("after"),
-                before=arguments.get("before"), limit=arguments.get("limit", 50),
+                query=arguments.get("query"),
+                from_addr=arguments.get("from"),
+                subject=arguments.get("subject"),
+                after=arguments.get("after"),
+                before=arguments.get("before"),
+                limit=arguments.get("limit", 50),
             )
             return _text([e.summary() for e in emails])
 
@@ -150,6 +341,7 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
             emails = await jmap.get_thread(arguments["thread_id"])
             return _text([e.summary(max_body=2000) for e in emails])
 
+        # ── Email write tools ────────────────────────────────
         elif name == "email_archive":
             jmap = await _get_jmap()
             await jmap.archive(arguments["email_ids"])
@@ -167,34 +359,54 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
 
         elif name == "email_draft":
             jmap = await _get_jmap()
-            draft_id = await jmap.create_draft(to=arguments["to"], subject=arguments["subject"], body=arguments["body"], cc=arguments.get("cc"))
+            draft_id = await jmap.create_draft(
+                to=arguments["to"],
+                subject=arguments["subject"],
+                body=arguments["body"],
+                cc=arguments.get("cc"),
+            )
             return _text({"draft_id": draft_id, "status": "draft created"})
 
         elif name == "email_send":
             jmap = await _get_jmap()
-            email_id = await jmap.send_email(to=arguments["to"], subject=arguments["subject"], body=arguments["body"], cc=arguments.get("cc"))
+            email_id = await jmap.send_email(
+                to=arguments["to"],
+                subject=arguments["subject"],
+                body=arguments["body"],
+                cc=arguments.get("cc"),
+            )
             return _text({"email_id": email_id, "status": "sent"})
 
+        # ── Calendar tools ───────────────────────────────────
         elif name == "calendar_today":
             cal = _get_caldav()
-            return _text([e.summary_dict() for e in cal.get_today()])
+            events = cal.get_today()
+            return _text([e.summary_dict() for e in events])
 
         elif name == "calendar_week":
             cal = _get_caldav()
-            return _text([e.summary_dict() for e in cal.get_week()])
+            events = cal.get_week()
+            return _text([e.summary_dict() for e in events])
 
         elif name == "calendar_events":
             cal = _get_caldav()
             start = datetime.fromisoformat(arguments["start"]) if "start" in arguments else None
             end = datetime.fromisoformat(arguments["end"]) if "end" in arguments else None
-            events = cal.get_events(start=start, end=end, calendar_name=arguments.get("calendar"))
+            events = cal.get_events(
+                start=start, end=end,
+                calendar_name=arguments.get("calendar"),
+            )
             return _text([e.summary_dict() for e in events])
 
         elif name == "calendar_free":
             cal = _get_caldav()
             start = datetime.fromisoformat(arguments["start"]) if "start" in arguments else None
             end = datetime.fromisoformat(arguments["end"]) if "end" in arguments else None
-            return _text(cal.free_busy(start=start, end=end, slot_minutes=arguments.get("slot_minutes", 30)))
+            slots = cal.free_busy(
+                start=start, end=end,
+                slot_minutes=arguments.get("slot_minutes", 30),
+            )
+            return _text(slots)
 
         elif name == "calendar_create":
             cal = _get_caldav()
@@ -209,6 +421,7 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
             )
             return _text(event.summary_dict())
 
+        # ── Meta tools ───────────────────────────────────────
         elif name == "courier_status":
             config = _get_config()
             state = _get_state()
@@ -217,8 +430,10 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
                 "account": account.account_id,
                 "provider": account.provider,
                 "jmap_connected": _jmap is not None and _jmap.session is not None,
-                "caldav_connected": _caldav is not None and _caldav._principal is not None,
+                "caldav_connected": _caldav is not None and bool(getattr(_caldav, '_calendars', None)),
             }
+
+            # Include watermark info
             if _jmap and _jmap.session:
                 try:
                     inbox_id = await _jmap.get_mailbox_id("inbox")
@@ -227,6 +442,7 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
                         status["last_email_check"] = wm.last_seen_date
                 except Exception:
                     pass
+
             return _text(status)
 
         else:
@@ -236,10 +452,14 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
         return _text({"error": str(e), "tool": name})
 
 
+# ── Entry point ────────────────────────────────────────────────
+
 def main():
+    """Run Courier as an MCP server over stdio."""
     async def _run():
         async with stdio_server() as (read, write):
             await app.run(read, write, app.create_initialization_options())
+
     asyncio.run(_run())
 
 

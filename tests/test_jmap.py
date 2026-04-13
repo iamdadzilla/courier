@@ -1,0 +1,150 @@
+"""Tests for courier.jmap — date normalization, email parsing, summary."""
+
+from __future__ import annotations
+
+import pytest
+
+from courier.jmap import Email, JMAPClient
+from tests.conftest import make_email
+
+
+# ── _normalize_utcdate ──────────────────────────────────────────────────
+
+
+class TestNormalizeUtcdate:
+    """The bug that broke sent-mail search: bare dates silently fail on Fastmail."""
+
+    def test_bare_date_gets_time_suffix(self):
+        assert JMAPClient._normalize_utcdate("2026-04-11") == "2026-04-11T00:00:00Z"
+
+    def test_already_full_utc_unchanged(self):
+        assert JMAPClient._normalize_utcdate("2026-04-11T00:00:00Z") == "2026-04-11T00:00:00Z"
+
+    def test_datetime_without_z_gets_z(self):
+        assert JMAPClient._normalize_utcdate("2026-04-11T14:30:00") == "2026-04-11T14:30:00Z"
+
+    def test_datetime_with_offset_unchanged(self):
+        val = "2026-04-11T14:30:00+05:00"
+        assert JMAPClient._normalize_utcdate(val) == val
+
+    def test_datetime_with_negative_offset_unchanged(self):
+        val = "2026-04-11T14:30:00-07:00"
+        assert JMAPClient._normalize_utcdate(val) == val
+
+    def test_datetime_with_z_unchanged(self):
+        val = "2026-04-11T23:59:59Z"
+        assert JMAPClient._normalize_utcdate(val) == val
+
+
+# ── _parse_email ────────────────────────────────────────────────────────
+
+
+class TestParseEmail:
+    """Verify JMAP raw dict → Email dataclass conversion."""
+
+    SAMPLE_RAW = {
+        "id": "msg-123",
+        "threadId": "thread-456",
+        "mailboxIds": {"inbox-id": True, "label-id": True},
+        "from": [{"name": "Jim Perry", "email": "jim@hi-team.net"}],
+        "to": [{"name": "Bob", "email": "bob@example.com"}],
+        "cc": [{"email": "cc@example.com"}],
+        "subject": "Test subject",
+        "receivedAt": "2026-04-13T18:42:22Z",
+        "preview": "Hey Bob...",
+        "textBody": [{"partId": "1"}],
+        "bodyValues": {"1": {"value": "Hey Bob, full body here."}},
+        "keywords": {"$seen": True, "$flagged": True},
+        "hasAttachment": True,
+        "inReplyTo": "<prev-msg@example.com>",
+        "references": ["<orig@example.com>", "<prev-msg@example.com>"],
+        "size": 4500,
+    }
+
+    def _parse(self, raw=None):
+        """Helper — instantiate a throwaway client just for _parse_email."""
+        from courier.config import AccountConfig
+
+        acct = AccountConfig(account_id="x", provider="fastmail", api_token="x")
+        client = JMAPClient(acct)
+        return client._parse_email(raw or self.SAMPLE_RAW)
+
+    def test_basic_fields(self):
+        e = self._parse()
+        assert e.id == "msg-123"
+        assert e.thread_id == "thread-456"
+        assert e.from_address == "jim@hi-team.net"
+        assert e.from_name == "Jim Perry"
+        assert e.subject == "Test subject"
+
+    def test_mailbox_ids_extracted(self):
+        e = self._parse()
+        assert set(e.mailbox_ids) == {"inbox-id", "label-id"}
+
+    def test_to_and_cc(self):
+        e = self._parse()
+        assert e.to == ["bob@example.com"]
+        assert e.cc == ["cc@example.com"]
+
+    def test_body_text_assembled(self):
+        e = self._parse()
+        assert e.body_text == "Hey Bob, full body here."
+
+    def test_keywords_parsed(self):
+        e = self._parse()
+        assert e.is_unread is False  # $seen = True → not unread
+        assert e.is_flagged is True
+
+    def test_unread_when_not_seen(self):
+        raw = {**self.SAMPLE_RAW, "keywords": {}}
+        e = self._parse(raw)
+        assert e.is_unread is True
+
+    def test_in_reply_to_and_references(self):
+        e = self._parse()
+        assert e.in_reply_to == "<prev-msg@example.com>"
+        assert len(e.references) == 2
+
+    def test_empty_from(self):
+        raw = {**self.SAMPLE_RAW, "from": []}
+        e = self._parse(raw)
+        assert e.from_address == ""
+        assert e.from_name == ""
+
+    def test_none_to_and_cc(self):
+        """JMAP can return null for to/cc fields."""
+        raw = {**self.SAMPLE_RAW, "to": None, "cc": None}
+        e = self._parse(raw)
+        assert e.to == []
+        assert e.cc == []
+
+
+# ── Email.summary() ────────────────────────────────────────────────────
+
+
+class TestEmailSummary:
+    def test_summary_truncates_body(self):
+        e = make_email(body_text="x" * 1000)
+        s = e.summary(max_body=100)
+        assert len(s["body"]) == 103  # 100 chars + "..."
+        assert s["body"].endswith("...")
+
+    def test_summary_no_ellipsis_when_short(self):
+        e = make_email(body_text="short")
+        s = e.summary()
+        assert s["body"] == "short"
+
+    def test_summary_from_format(self):
+        e = make_email(from_name="Alice", from_address="alice@example.com")
+        s = e.summary()
+        assert s["from"] == "Alice <alice@example.com>"
+
+    def test_summary_from_no_name(self):
+        e = make_email(from_name="", from_address="alice@example.com")
+        s = e.summary()
+        assert s["from"] == "alice@example.com"
+
+    def test_summary_keys(self):
+        s = make_email().summary()
+        expected = {"id", "thread_id", "from", "to", "subject", "date", "body", "unread", "flagged", "has_attachment"}
+        assert set(s.keys()) == expected

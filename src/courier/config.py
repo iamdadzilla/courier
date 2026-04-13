@@ -16,9 +16,10 @@ class AccountConfig:
 
     account_id: str
     provider: str  # "fastmail" for now; extensible later
-    api_token: str
+    api_token: str  # JMAP token (for email)
+    app_password: str = ""  # App password (for CalDAV)
     jmap_url: str = "https://api.fastmail.com/jmap/session"
-    caldav_url: str = "https://caldav.fastmail.com/dav"
+    caldav_url: str = ""  # Auto-built from username for Fastmail
     username: str = ""
 
 
@@ -55,6 +56,7 @@ class CourierConfig:
                 aid: {
                     "provider": acct.provider,
                     "api_token": acct.api_token,
+                    "app_password": acct.app_password,
                     "jmap_url": acct.jmap_url,
                     "caldav_url": acct.caldav_url,
                     "username": acct.username,

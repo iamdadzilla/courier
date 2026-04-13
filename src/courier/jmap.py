@@ -42,8 +42,8 @@ class Email:
     cc: list[str]
     subject: str
     date: str
-    preview: str
-    body_text: str
+    preview: str  # First ~256 chars
+    body_text: str  # Full plain-text body
     is_unread: bool
     is_flagged: bool
     has_attachment: bool
@@ -94,6 +94,7 @@ class JMAPClient:
         resp.raise_for_status()
         data = resp.json()
 
+        # Fastmail returns primaryAccounts keyed by capability URI
         primary = data.get("primaryAccounts", {})
         account_id = primary.get(
             "urn:ietf:params:jmap:mail",
@@ -132,6 +133,7 @@ class JMAPClient:
         from_addr = raw.get("from", [{}])
         first_from = from_addr[0] if from_addr else {}
 
+        # Extract plain text body
         body_text = ""
         body_values = raw.get("bodyValues", {})
         for part in raw.get("textBody", []):
@@ -160,6 +162,8 @@ class JMAPClient:
             references=raw.get("references", []) or [],
             size=raw.get("size", 0),
         )
+
+    # ── Query operations ─────────────────────────────────────────────
 
     async def get_mailboxes(self) -> list[dict[str, Any]]:
         """List all mailboxes (folders/labels)."""
@@ -215,6 +219,21 @@ class JMAPClient:
         emails_data = responses[1][1].get("list", [])
         return [self._parse_email(e) for e in emails_data]
 
+    @staticmethod
+    def _normalize_utcdate(value: str) -> str:
+        """Ensure a date string is full UTCDate for JMAP (RFC 8621).
+
+        JMAP's ``after`` and ``before`` filters require UTCDate format
+        (``YYYY-MM-DDTHH:MM:SSZ``).  Bare date strings like ``2026-04-11``
+        silently return no results on Fastmail.
+        """
+        if "T" not in value:
+            # Bare date → start of day UTC
+            return f"{value}T00:00:00Z"
+        if not value.endswith("Z") and "+" not in value and value[-6] != "-":
+            return f"{value}Z"
+        return value
+
     async def search_emails(
         self,
         query: str | None = None,
@@ -236,9 +255,9 @@ class JMAPClient:
         if subject:
             filter_obj["subject"] = subject
         if after:
-            filter_obj["after"] = after
+            filter_obj["after"] = self._normalize_utcdate(after)
         if before:
-            filter_obj["before"] = before
+            filter_obj["before"] = self._normalize_utcdate(before)
         if has_attachment is not None:
             filter_obj["hasAttachment"] = has_attachment
         if is_unread is not None:
@@ -323,8 +342,11 @@ class JMAPClient:
         emails = responses[0][1].get("list", [])
         return [self._parse_email(e) for e in emails]
 
+    # ── Mutation operations ──────────────────────────────────────────
+
     async def move_emails(self, email_ids: list[str], to_mailbox_id: str) -> None:
         """Move emails to a mailbox (batch)."""
+        # First get current mailboxes to know what to remove
         responses = await self._call([
             [
                 "Email/get",
@@ -448,14 +470,17 @@ class JMAPClient:
         identity_id: str | None = None,
     ) -> str:
         """Create and send an email. Returns the sent email ID."""
+        # Create the email in drafts first
         draft_id = await self.create_draft(
             to=to, subject=subject, body=body,
             cc=cc, in_reply_to=in_reply_to, references=references,
         )
 
+        # Get identity for sending
         if not identity_id:
             identity_id = await self._get_default_identity()
 
+        # Submit for delivery
         await self._call([
             [
                 "EmailSubmission/set",

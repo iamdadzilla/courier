@@ -28,11 +28,11 @@ class Event:
     description: str = ""
     attendees: list[str] = field(default_factory=list)
     organizer: str = ""
-    status: str = ""
+    status: str = ""  # CONFIRMED, TENTATIVE, CANCELLED
     is_recurring: bool = False
     recurrence_id: str | None = None
     calendar_name: str = ""
-    raw_url: str = ""
+    raw_url: str = ""  # For mutations
 
     @property
     def duration_minutes(self) -> int:
@@ -47,6 +47,7 @@ class Event:
         )
 
     def summary_dict(self) -> dict[str, Any]:
+        """Token-efficient representation for context windows."""
         result: dict[str, Any] = {
             "uid": self.uid,
             "summary": self.summary,
@@ -71,34 +72,96 @@ class CalDAVClient:
     def __init__(self, account: AccountConfig):
         self.account = account
         self._client: caldav.DAVClient | None = None
-        self._principal: caldav.Principal | None = None
+        self._calendar_home: Any | None = None
 
     def connect(self) -> None:
+        """Connect to CalDAV server.
+
+        Fastmail rejects principal discovery (405 on PROPFIND). We connect
+        the DAVClient to the calendar-home-set URL directly and build
+        Calendar objects from a raw PROPFIND response.
+        """
+        url = self.account.caldav_url
+        if not url and self.account.provider == "fastmail":
+            url = f"https://caldav.fastmail.com/dav/calendars/user/{self.account.username}/"
+        if not url:
+            raise ValueError("No caldav_url configured and can't auto-detect for this provider")
         self._client = caldav.DAVClient(
-            url=self.account.caldav_url,
-            username=self.account.username or self.account.api_token,
-            password=self.account.api_token,
+            url=url,
+            username=self.account.username,
+            password=self.account.app_password,
         )
-        self._principal = self._client.principal()
+        # Discover calendars via raw PROPFIND (bypasses broken principal discovery)
+        self._calendars = self._discover_calendars(url)
+
+    def _discover_calendars(self, home_url: str) -> list:
+        """PROPFIND the calendar-home-set and build Calendar objects.
+
+        Uses the DAVClient's raw PROPFIND + lxml tree (response.tree)
+        to bypass python-caldav's broken principal discovery on Fastmail.
+        """
+        body = (
+            '<?xml version="1.0"?>'
+            '<d:propfind xmlns:d="DAV:">'
+            '<d:prop><d:resourcetype/><d:displayname/></d:prop>'
+            '</d:propfind>'
+        )
+        response = self._client.request(home_url, method="PROPFIND", body=body, headers={"Depth": "1"})
+
+        if response.status >= 400:
+            raise ConnectionError(
+                f"CalDAV PROPFIND failed with status {response.status}. "
+                f"Check app_password and caldav_url."
+            )
+
+        from lxml import etree
+        root = response.tree
+        if root is None:
+            # Fallback: parse raw bytes
+            raw = response._raw if isinstance(response._raw, bytes) else response._raw.encode()
+            root = etree.XML(raw, parser=etree.XMLParser(recover=True))
+
+        DAV = "DAV:"
+        CALDAV = "urn:ietf:params:xml:ns:caldav"
+        calendars = []
+        for resp in root.findall(f"{{{DAV}}}response"):
+            href = resp.findtext(f"{{{DAV}}}href", "")
+            # Skip the home-set collection itself
+            home_path = home_url.replace("https://caldav.fastmail.com", "").rstrip("/")
+            if href.rstrip("/") == home_path:
+                continue
+            # Only include resources with <calendar/> in resourcetype
+            rt = resp.find(f".//{{{DAV}}}resourcetype")
+            if rt is not None and rt.find(f"{{{CALDAV}}}calendar") is not None:
+                name = resp.findtext(f".//{{{DAV}}}displayname", "")
+                cal_url = f"https://caldav.fastmail.com{href}" if href.startswith("/") else href
+                cal = caldav.Calendar(client=self._client, url=cal_url, name=name)
+                calendars.append(cal)
+        return calendars
 
     def _ensure_connected(self) -> None:
-        if not self._principal:
+        if not hasattr(self, '_calendars') or not self._calendars:
             self.connect()
 
     def _normalize_dt(self, dt: Any) -> datetime:
+        """Normalize any datetime-like to timezone-aware UTC datetime."""
         if isinstance(dt, date) and not isinstance(dt, datetime):
+            # All-day event — treat as midnight UTC
             return datetime(dt.year, dt.month, dt.day, tzinfo=timezone.utc)
         if isinstance(dt, datetime):
             if dt.tzinfo is None:
+                # Naive datetime — assume UTC
                 return dt.replace(tzinfo=timezone.utc)
             return dt.astimezone(timezone.utc)
+        # String fallback
         return datetime.fromisoformat(str(dt)).astimezone(timezone.utc)
 
     def _parse_event(self, vevent: Any, calendar_name: str = "") -> Event:
+        """Parse a vEvent into our optimized representation."""
         comp = vevent.vobject_instance.vevent
 
         start = self._normalize_dt(comp.dtstart.value)
-        end = start
+        end = start  # Default
         if hasattr(comp, "dtend"):
             end = self._normalize_dt(comp.dtend.value)
         elif hasattr(comp, "duration"):
@@ -131,9 +194,12 @@ class CalDAVClient:
             raw_url=str(vevent.url) if hasattr(vevent, "url") else "",
         )
 
+    # ── Query operations ─────────────────────────────────────────────
+
     def list_calendars(self) -> list[dict[str, str]]:
+        """List available calendars."""
         self._ensure_connected()
-        calendars = self._principal.calendars()
+        calendars = self._calendars
         return [{"name": c.name, "url": str(c.url)} for c in calendars]
 
     def get_events(
@@ -143,6 +209,10 @@ class CalDAVClient:
         calendar_name: str | None = None,
         expand_recurring: bool = True,
     ) -> list[Event]:
+        """Get events in a date range. Recurrence expanded by default.
+
+        If no range specified, defaults to today + 7 days.
+        """
         self._ensure_connected()
 
         if start is None:
@@ -153,33 +223,38 @@ class CalDAVClient:
         start = self._normalize_dt(start)
         end = self._normalize_dt(end)
 
-        calendars = self._principal.calendars()
+        calendars = self._calendars
         if calendar_name:
             calendars = [c for c in calendars if c.name == calendar_name]
 
         events: list[Event] = []
         for cal in calendars:
             try:
-                results = cal.date_search(start=start, end=end, expand=expand_recurring)
+                results = cal.date_search(
+                    start=start, end=end, expand=expand_recurring
+                )
                 for vevent in results:
                     try:
                         events.append(self._parse_event(vevent, cal.name))
                     except Exception:
-                        continue
+                        continue  # Skip malformed events
             except Exception:
-                continue
+                continue  # Skip inaccessible calendars
 
+        # Sort chronologically
         events.sort(key=lambda e: e.start)
         return events
 
     def get_today(self) -> list[Event]:
+        """Get today's events."""
         now = datetime.now(timezone.utc)
         start = now.replace(hour=0, minute=0, second=0, microsecond=0)
         end = start + timedelta(days=1)
         return self.get_events(start=start, end=end)
 
     def get_week(self) -> list[Event]:
-        return self.get_events()
+        """Get this week's events (today through +7 days)."""
+        return self.get_events()  # Default is 7 days
 
     def free_busy(
         self,
@@ -187,6 +262,10 @@ class CalDAVClient:
         end: datetime | None = None,
         slot_minutes: int = 30,
     ) -> list[dict[str, Any]]:
+        """Find free time slots in a date range.
+
+        Returns list of free slots as {start, end, duration_min}.
+        """
         if start is None:
             start = datetime.now(timezone.utc)
         if end is None:
@@ -194,9 +273,11 @@ class CalDAVClient:
 
         events = self.get_events(start=start, end=end)
 
+        # Build list of busy periods
         busy = [(e.start, e.end) for e in events if not e.is_all_day]
         busy.sort(key=lambda x: x[0])
 
+        # Merge overlapping
         merged: list[tuple[datetime, datetime]] = []
         for b_start, b_end in busy:
             if merged and b_start <= merged[-1][1]:
@@ -204,6 +285,7 @@ class CalDAVClient:
             else:
                 merged.append((b_start, b_end))
 
+        # Find gaps
         free: list[dict[str, Any]] = []
         current = start
         for b_start, b_end in merged:
@@ -228,6 +310,8 @@ class CalDAVClient:
 
         return free
 
+    # ── Mutation operations ──────────────────────────────────────────
+
     def create_event(
         self,
         summary: str,
@@ -238,16 +322,18 @@ class CalDAVClient:
         description: str = "",
         attendees: list[str] | None = None,
     ) -> Event:
+        """Create a new calendar event."""
         self._ensure_connected()
 
-        calendars = self._principal.calendars()
-        cal = calendars[0]
+        calendars = self._calendars
+        cal = calendars[0]  # Default
         if calendar_name:
             for c in calendars:
                 if c.name == calendar_name:
                     cal = c
                     break
 
+        # Build iCalendar string
         attendee_lines = ""
         if attendees:
             for addr in attendees:
@@ -270,8 +356,9 @@ END:VCALENDAR"""
         return self._parse_event(vevent, cal.name)
 
     def delete_event(self, uid: str) -> bool:
+        """Delete an event by UID."""
         self._ensure_connected()
-        for cal in self._principal.calendars():
+        for cal in self._calendars:
             try:
                 event = cal.event_by_uid(uid)
                 event.delete()
