@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import textwrap
-from pathlib import Path
-
 import pytest
 import yaml
 
@@ -144,6 +141,24 @@ class TestUserOverrides:
         assert len(ruleset.rules) == 1
         assert ruleset.rules[0].name == "default-rule"
 
+    def test_user_empty_rules_disables_all_rules(self, tmp_path):
+        """Explicit `rules: []` in user YAML should disable all rules."""
+        defaults = tmp_path / "defaults.yaml"
+        user = tmp_path / "user.yaml"
+
+        defaults.write_text(yaml.dump({
+            "sender_overrides": {},
+            "rules": [
+                {"name": "default-rule", "classification": "fyi"},
+            ],
+        }))
+        user.write_text(yaml.dump({
+            "rules": [],
+        }))
+
+        ruleset = load_rules(user_path=user, defaults_path=defaults)
+        assert len(ruleset.rules) == 0
+
     def test_missing_user_file_uses_defaults_only(self, tmp_path):
         defaults = tmp_path / "defaults.yaml"
         defaults.write_text(yaml.dump({
@@ -176,6 +191,67 @@ class TestValidation:
                 "sender_overrides": {
                     "x@y.com": {"classification": "vip"},
                 },
+            })
+
+    def test_confidence_string_raises(self):
+        with pytest.raises(ValueError, match="Invalid confidence"):
+            _parse_rules({
+                "rules": [{"name": "bad", "classification": "fyi", "confidence": "high"}],
+                "sender_overrides": {},
+            })
+
+    def test_confidence_out_of_range_raises(self):
+        with pytest.raises(ValueError, match="must be in"):
+            _parse_rules({
+                "rules": [{"name": "bad", "classification": "fyi", "confidence": 1.5}],
+                "sender_overrides": {},
+            })
+
+    def test_confidence_negative_raises(self):
+        with pytest.raises(ValueError, match="must be in"):
+            _parse_rules({
+                "rules": [{"name": "bad", "classification": "fyi", "confidence": -0.1}],
+                "sender_overrides": {},
+            })
+
+    def test_confidence_bool_raises(self):
+        with pytest.raises(ValueError, match="Invalid confidence"):
+            _parse_rules({
+                "rules": [{"name": "bad", "classification": "fyi", "confidence": True}],
+                "sender_overrides": {},
+            })
+
+    def test_max_size_negative_raises(self):
+        with pytest.raises(ValueError, match="Invalid max_size"):
+            _parse_rules({
+                "rules": [{"name": "bad", "classification": "fyi", "max_size": -100}],
+                "sender_overrides": {},
+            })
+
+    def test_max_size_string_raises(self):
+        with pytest.raises(ValueError, match="Invalid max_size"):
+            _parse_rules({
+                "rules": [{"name": "bad", "classification": "fyi", "max_size": "big"}],
+                "sender_overrides": {},
+            })
+
+    def test_contradictory_contact_guards_raises(self):
+        with pytest.raises(ValueError, match="both requires_known_contact"):
+            _parse_rules({
+                "rules": [{
+                    "name": "bad", "classification": "fyi",
+                    "requires_known_contact": True,
+                    "requires_unknown_contact": True,
+                }],
+                "sender_overrides": {},
+            })
+
+    def test_invalid_regex_raises_with_context(self):
+        with pytest.raises(ValueError, match="Invalid regex in rule 'bad'"):
+            _parse_rules({
+                "rules": [{"name": "bad", "classification": "fyi",
+                           "from_pattern": "[invalid(regex"}],
+                "sender_overrides": {},
             })
 
 

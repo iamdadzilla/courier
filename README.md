@@ -75,6 +75,30 @@ Available tools:
 | `calendar_create` | Create event |
 | `courier_status` | Connection & watermark status |
 
+## Customizing Triage Rules
+
+Triage rules are defined in YAML. The defaults ship with Courier (see `src/courier/default_rules.yaml`). To customize, create `~/.config/courier/triage-rules.yaml`:
+
+```yaml
+# Force specific senders to a classification (checked first, confidence 1.0)
+sender_overrides:
+  "ceo@mycompany.com": { classification: urgent, reason: "VIP sender" }
+  "deals@spammy.com": { classification: bulk, reason: "always bulk" }
+
+# Custom rules — if you define any, they REPLACE the defaults entirely.
+# Omit this section to keep defaults and only add sender overrides.
+rules:
+  - name: my-custom-rule
+    classification: urgent
+    confidence: 0.9
+    reason: "keyword: '{match}'"
+    subject_pattern: "\\b(fire|outage|p0)\\b"
+```
+
+Each rule supports regex match conditions (`from_pattern`, `subject_pattern`, `body_pattern`, `domain_pattern`) and guard conditions (`requires_known_contact`, `requires_unknown_contact`, `max_size`, `requires_thread`, `requires_flagged`). Rules are evaluated top-to-bottom; first match wins.
+
+See `src/courier/default_rules.yaml` for the full schema documentation and all default rules.
+
 ## Architecture
 
 ```

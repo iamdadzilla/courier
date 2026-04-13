@@ -36,7 +36,7 @@ class TriageRule:
     confidence: float = 0.7
     reason: str = ""
 
-    # Match conditions (regex strings — compiled lazily)
+    # Match conditions (regex strings — compiled eagerly in __post_init__)
     from_pattern: str = ""
     subject_pattern: str = ""
     body_pattern: str = ""
@@ -59,15 +59,25 @@ class TriageRule:
         self._compile()
 
     def _compile(self) -> None:
-        """Compile regex patterns."""
+        """Compile regex patterns with contextual error messages."""
+
+        def _safe_compile(pattern: str, field_name: str) -> re.Pattern:
+            try:
+                return re.compile(pattern, re.IGNORECASE)
+            except re.error as exc:
+                raise ValueError(
+                    f"Invalid regex in rule {self.name!r} field "
+                    f"{field_name!r}: {exc}"
+                ) from exc
+
         if self.from_pattern:
-            self._from_re = re.compile(self.from_pattern, re.IGNORECASE)
+            self._from_re = _safe_compile(self.from_pattern, "from_pattern")
         if self.subject_pattern:
-            self._subject_re = re.compile(self.subject_pattern, re.IGNORECASE)
+            self._subject_re = _safe_compile(self.subject_pattern, "subject_pattern")
         if self.body_pattern:
-            self._body_re = re.compile(self.body_pattern, re.IGNORECASE)
+            self._body_re = _safe_compile(self.body_pattern, "body_pattern")
         if self.domain_pattern:
-            self._domain_re = re.compile(self.domain_pattern, re.IGNORECASE)
+            self._domain_re = _safe_compile(self.domain_pattern, "domain_pattern")
 
 
 @dataclass
@@ -94,21 +104,54 @@ def _parse_rules(data: dict[str, Any]) -> TriageRuleset:
     """Parse a YAML dict into a TriageRuleset."""
     rules = []
     for r in data.get("rules", []):
+        rule_name = r.get("name", "unnamed")
         classification = r.get("classification", "fyi")
         if classification not in VALID_CLASSIFICATIONS:
-            raise ValueError(f"Invalid classification '{classification}' in rule '{r.get('name', '?')}'")
+            raise ValueError(f"Invalid classification '{classification}' in rule '{rule_name}'")
+
+        # Validate confidence
+        raw_confidence = r.get("confidence", 0.7)
+        if isinstance(raw_confidence, bool) or not isinstance(raw_confidence, (int, float)):
+            raise ValueError(
+                f"Invalid confidence '{raw_confidence}' in rule '{rule_name}': "
+                "must be a number in [0.0, 1.0]"
+            )
+        confidence = float(raw_confidence)
+        if not 0.0 <= confidence <= 1.0:
+            raise ValueError(
+                f"Invalid confidence {confidence} in rule '{rule_name}': "
+                "must be in [0.0, 1.0]"
+            )
+
+        # Validate max_size
+        raw_max_size = r.get("max_size", 0)
+        if not isinstance(raw_max_size, int) or isinstance(raw_max_size, bool) or raw_max_size < 0:
+            raise ValueError(
+                f"Invalid max_size '{raw_max_size}' in rule '{rule_name}': "
+                "must be a non-negative integer"
+            )
+
+        # Validate guard combinations
+        req_known = r.get("requires_known_contact", False)
+        req_unknown = r.get("requires_unknown_contact", False)
+        if req_known and req_unknown:
+            raise ValueError(
+                f"Rule '{rule_name}' has both requires_known_contact and "
+                "requires_unknown_contact — this can never match"
+            )
+
         rules.append(TriageRule(
-            name=r.get("name", "unnamed"),
+            name=rule_name,
             classification=classification,
-            confidence=r.get("confidence", 0.7),
+            confidence=confidence,
             reason=r.get("reason", ""),
             from_pattern=r.get("from_pattern", ""),
             subject_pattern=r.get("subject_pattern", ""),
             body_pattern=r.get("body_pattern", ""),
             domain_pattern=r.get("domain_pattern", ""),
-            requires_known_contact=r.get("requires_known_contact", False),
-            requires_unknown_contact=r.get("requires_unknown_contact", False),
-            max_size=r.get("max_size", 0),
+            requires_known_contact=req_known,
+            requires_unknown_contact=req_unknown,
+            max_size=raw_max_size,
             requires_thread=r.get("requires_thread", False),
             requires_flagged=r.get("requires_flagged", False),
         ))
@@ -153,8 +196,9 @@ def load_rules(
         # Merge sender overrides (user wins)
         merged_overrides = {**default_ruleset.sender_overrides, **user_ruleset.sender_overrides}
 
-        # Rules: user replaces defaults if they defined any
-        merged_rules = user_ruleset.rules if user_ruleset.rules else default_ruleset.rules
+        # Rules: if user defined the key at all, their rules replace defaults
+        # (including an explicit empty list to disable all rules)
+        merged_rules = user_ruleset.rules if "rules" in user_data else default_ruleset.rules
 
         return TriageRuleset(rules=merged_rules, sender_overrides=merged_overrides)
 
