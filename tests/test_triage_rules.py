@@ -558,6 +558,55 @@ class TestDefaultRulesIntegration:
         )
         assert classify_email(e2, ruleset=ruleset).classification == "actionable"
 
+    def test_rewardsnetwork_is_bulk(self):
+        ruleset = load_rules()
+        e = make_email(from_address="skymiles@email.rewardsnetwork.com",
+                       subject="Dine Out Tonight",
+                       body_text="Earn miles when you dine.",
+                       preview="Earn miles when you dine.")
+        assert classify_email(e, ruleset=ruleset).classification == "bulk"
+
+    def test_zoom_invite_in_body_is_actionable(self):
+        ruleset = load_rules()
+        e = make_email(
+            from_address="colleague@company.com",
+            subject="Walkthrough slides and activities",
+            body_text="Join Zoom Meeting\nhttps://zoom.us/j/12345\nMeeting agenda...",
+            preview="Join Zoom Meeting",
+        )
+        assert classify_email(e, ruleset=ruleset).classification == "actionable"
+
+    def test_teams_invite_in_body_is_actionable(self):
+        ruleset = load_rules()
+        e = make_email(
+            from_address="colleague@company.com",
+            subject="Presentation meeting",
+            body_text="Join: https://teams.microsoft.com/meet/12345\nPasscode...",
+            preview="Presentation meeting",
+        )
+        assert classify_email(e, ruleset=ruleset).classification == "actionable"
+
+    def test_zoom_invite_beats_unknown_sender_question(self):
+        """Zoom invite with ? in URL shouldn't be caught by question-unknown-sender."""
+        ruleset = load_rules()
+        e = make_email(
+            from_address="stranger@external.com",
+            subject="Meeting walkthrough",
+            body_text="Join Zoom Meeting\nhttps://zoom.us/j/12345?pwd=abc\nAgenda...",
+            preview="Join Zoom Meeting",
+        )
+        assert classify_email(e, ruleset=ruleset).classification == "actionable"
+
+    def test_marketing_event_blast_is_bulk(self):
+        ruleset = load_rules()
+        e = make_email(
+            from_address="andy@andystorch.com",
+            subject="Reminder - Two Free Sessions This Week",
+            body_text="Hey friends, this is a reminder that I'm hosting two free sessions.",
+            preview="Hey friends, this is a reminder",
+        )
+        assert classify_email(e, ruleset=ruleset).classification == "bulk"
+
     def test_no_signals_is_fyi(self):
         ruleset = load_rules()
         e = make_email(

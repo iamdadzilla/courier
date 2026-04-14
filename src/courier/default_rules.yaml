@@ -52,14 +52,21 @@ rules:
     classification: bulk
     confidence: 0.85
     reason: "bulk domain: {from}"
-    domain_pattern: "@(.*\\.)?(skymiles|delta\\.com|united\\.com|aa\\.com|marriott|hilton|hyatt|linkedin\\.com|glassdoor|indeed|substack|mailchimp|sendgrid|constantcontact|hubspot|marketo)"
+    domain_pattern: "@(.*\\.)?(skymiles|rewardsnetwork|delta\\.com|united\\.com|aa\\.com|marriott|hilton|hyatt|linkedin\\.com|glassdoor|indeed|substack|mailchimp|sendgrid|constantcontact|hubspot|marketo)"
 
-  # ── Cold outreach (before urgent — unknown senders pitching) ──
+  # ── Cold outreach & marketing (before urgent — unknown senders pitching) ──
   - name: cold-outreach
     classification: bulk
     confidence: 0.8
     reason: "cold outreach: {subject_short}"
     subject_pattern: "\\b(raising capital|venture|invest(ment|or|ing)|pitch deck|funding|series [a-d]|angel|startup|partnership opportunity|business opportunity|quick question|intro call|mutual connect|reaching out|thought you.d be interested)\\b"
+    requires_unknown_contact: true
+
+  - name: marketing-event-blast
+    classification: bulk
+    confidence: 0.75
+    reason: "marketing event: {subject_short}"
+    subject_pattern: "\\b(free sessions?|free webinars?|register now|sign up today|limited spots|last chance to register|join us for|you.re invited to a? ?free)\\b"
     requires_unknown_contact: true
 
   # ── Urgent signals ────────────────────────────────────────────
@@ -68,6 +75,20 @@ rules:
     confidence: 0.8
     reason: "keyword: '{match}'"
     subject_pattern: "\\b(urgent|asap|emergency|critical|deadline|by eod|by end of day|time.?sensitive|immediate)\\b"
+
+  # ── Calendar / meeting items (before question rules — Zoom URLs contain ?) ──
+  - name: calendar-related
+    classification: actionable
+    confidence: 0.75
+    reason: "calendar-related"
+    subject_pattern: "(invitation|invite|calendar|\\.ics|accepted|declined|tentative|rsvp)"
+
+  - name: meeting-invite-body
+    classification: actionable
+    confidence: 0.7
+    reason: "meeting invite in body"
+    body_pattern: "(join zoom meeting|zoom\\.us/j/|teams\\.microsoft\\.com/meet|teams\\.microsoft\\.com/l/meetup|webex\\.com/meet|meet\\.google\\.com/)"
+    max_size: 50000
 
   # ── Needs reply (question/request from known contact) ─────────
   - name: question-known-contact
@@ -93,13 +114,6 @@ rules:
     body_pattern: "(\\?|can you|could you|would you|will you|please .+|let me know|thoughts\\??|feedback\\??|your take)"
     requires_unknown_contact: true
     max_size: 50000
-
-  # ── Calendar items ────────────────────────────────────────────
-  - name: calendar-related
-    classification: actionable
-    confidence: 0.75
-    reason: "calendar-related"
-    subject_pattern: "(invitation|invite|calendar|\\.ics|accepted|declined|tentative|rsvp)"
 
   # ── Thread participation ──────────────────────────────────────
   - name: active-thread
