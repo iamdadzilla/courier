@@ -83,7 +83,7 @@ class TestEventProperties:
         assert e.summary_dict()["calendar"] == "Hi-Team"
 
 
-# ── Timezone localization ────────────────────────────────────────────────────
+# ── Timezone localization ──────────────────────────────────────────────────
 
 
 class TestTimezoneLocalization:
@@ -131,7 +131,7 @@ class TestTimezoneLocalization:
         assert "-05:00" in free[0]["start"]  # CDT offset
 
 
-# ── _normalize_dt ─────────────────────────────────────────────────────────
+# ── _normalize_dt ───────────────────────────────────────────────────────────
 
 
 class TestNormalizeDt:
@@ -171,7 +171,7 @@ class TestNormalizeDt:
         assert result.tzinfo == timezone.utc
 
 
-# ── free_busy math ────────────────────────────────────────────────────────
+# ── free_busy math ──────────────────────────────────────────────────────────
 
 
 class TestFreeBusy:

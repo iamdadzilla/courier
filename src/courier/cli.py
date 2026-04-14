@@ -33,18 +33,18 @@ def _print_json(data):
 
 async def cmd_setup(args):
     """Interactive account setup."""
-    print("Courier Setup \u2014 Fastmail Account")
+    print("Courier Setup — Fastmail Account")
     print("=" * 40)
     print()
     print("You'll need TWO credentials from Fastmail:")
     print()
     print("1. API token (for email/JMAP):")
-    print("   Settings \u2192 Privacy & Security \u2192 API tokens")
+    print("   Settings → Privacy & Security → API tokens")
     print("   Scope: Mail (+ Contacts if desired)")
     print()
     print("2. App password (for calendar/CalDAV):")
-    print("   Settings \u2192 Privacy & Security \u2192 Third-party apps")
-    print("   Create new \u2192 any name, allow CalDAV access")
+    print("   Settings → Privacy & Security → Third-party apps")
+    print("   Create new → any name, allow CalDAV access")
     print()
 
     username = input("Fastmail username (email): ").strip()
@@ -114,8 +114,8 @@ async def cmd_inbox(args):
                 print(f"  {classification.upper()} ({len(items)})")
                 print(f"{'=' * 60}")
                 for email, triage in items:
-                    flag = "\u2605" if email.is_flagged else " "
-                    unread = "\u25cf" if email.is_unread else " "
+                    flag = "★" if email.is_flagged else " "
+                    unread = "●" if email.is_unread else " "
                     print(f"  {unread}{flag} {email.from_name or email.from_address}")
                     print(f"     {email.subject}")
                     print(f"     {email.date[:16]}  [{triage.reason}]")
@@ -152,7 +152,7 @@ async def cmd_new(args):
 
         print(f"{len(emails)} new email(s)\n")
         for e in emails:
-            unread = "\u25cf" if e.is_unread else " "
+            unread = "●" if e.is_unread else " "
             print(f"  {unread} {e.from_name or e.from_address}: {e.subject}")
             print(f"     {e.date[:16]}  id:{e.id}")
             print()
@@ -191,7 +191,7 @@ async def cmd_read(args):
             print(f"CC: {', '.join(email.cc)}")
         print(f"Subject: {email.subject}")
         print(f"Date: {email.date}")
-        print(f"{'\u2500' * 60}")
+        print(f"{'─' * 60}")
         print(email.body_text)
 
 
@@ -209,16 +209,16 @@ async def cmd_today(args):
         print("No events today.")
         return
 
-    print(f"Today \u2014 {len(events)} event(s)\n")
+    print(f"Today — {len(events)} event(s)\n")
     for e in events:
         if e.is_all_day:
             print(f"  ALL DAY  {e.summary}")
         else:
             start = e.start.strftime("%H:%M")
             end = e.end.strftime("%H:%M")
-            print(f"  {start}\u2013{end}  {e.summary} ({e.duration_minutes}min)")
+            print(f"  {start}–{end}  {e.summary} ({e.duration_minutes}min)")
         if e.location:
-            print(f"           \ud83d\udccd {e.location}")
+            print(f"           📍 {e.location}")
         print()
 
 
@@ -241,16 +241,16 @@ async def cmd_week(args):
         day = e.start.strftime("%A %b %d")
         if day != current_day:
             current_day = day
-            print(f"\n{'\u2500' * 40}")
+            print(f"\n{'─' * 40}")
             print(f"  {day}")
-            print(f"{'\u2500' * 40}")
+            print(f"{'─' * 40}")
 
         if e.is_all_day:
             print(f"  ALL DAY  {e.summary}")
         else:
             start = e.start.strftime("%H:%M")
             end = e.end.strftime("%H:%M")
-            print(f"  {start}\u2013{end}  {e.summary}")
+            print(f"  {start}–{end}  {e.summary}")
 
 
 async def cmd_free(args):
@@ -268,11 +268,11 @@ async def cmd_free(args):
         print("No free slots found.")
         return
 
-    print(f"Free slots (\u2265{args.min_minutes}min):\n")
+    print(f"Free slots (≥{args.min_minutes}min):\n")
     for s in slots:
         start = datetime.fromisoformat(s["start"]).strftime("%a %b %d %H:%M")
         end = datetime.fromisoformat(s["end"]).strftime("%H:%M")
-        print(f"  {start}\u2013{end}  ({s['duration_min']}min)")
+        print(f"  {start}–{end}  ({s['duration_min']}min)")
 
 
 async def cmd_status(args):
@@ -299,7 +299,7 @@ async def cmd_status(args):
             print(f"  JMAP: connected (account {session.account_id}, {inbox_count} emails)")
             await client.close()
         except Exception as e:
-            print(f"  JMAP: error \u2014 {e}")
+            print(f"  JMAP: error — {e}")
 
         # Watermark info
         wm = state.get_watermark(aid, "inbox")
@@ -314,7 +314,7 @@ async def cmd_status(args):
 def main():
     parser = argparse.ArgumentParser(
         prog="courier",
-        description="Courier \u2014 AI-native email & calendar client",
+        description="Courier — AI-native email & calendar client",
     )
     sub = parser.add_subparsers(dest="command")
 

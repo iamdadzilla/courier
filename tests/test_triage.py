@@ -7,7 +7,6 @@ import pytest
 from courier.triage import (
     ACTIONABLE,
     BULK,
-    COLD_OUTREACH_PATTERNS,
     FYI,
     NEEDS_REPLY,
     URGENT,
@@ -266,7 +265,7 @@ class TestClassifyBatch:
         assert email.id == "1"
 
 
-# ── TriageResult ──────────────────────────────────────────────────────────
+# ── TriageResult ────────────────────────────────────────────────────────────
 
 
 class TestTriageResult:
