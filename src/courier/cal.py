@@ -139,15 +139,15 @@ class CalDAVClient:
         DAV = "DAV:"
         CALDAV = "urn:ietf:params:xml:ns:caldav"
         calendars = []
-        for resp in root.findall(f"{{{{DAV}}}response"):
-            href = resp.findtext(f"{{{{DAV}}}href", "")
+        for resp in root.findall(f"{{{DAV}}}response"):
+            href = resp.findtext(f"{{{DAV}}}href", "")
             # Skip the home-set collection itself
             home_path = home_url.replace("https://caldav.fastmail.com", "").rstrip("/")
             if href.rstrip("/") == home_path:
                 continue
             # Only include resources with <calendar/> in resourcetype
             rt = resp.find(f".//{{{DAV}}}resourcetype")
-            if rt is not None and rt.find(f"{{{{CALDAV}}}}calendar") is not None:
+            if rt is not None and rt.find(f"{{{CALDAV}}}calendar") is not None:
                 name = resp.findtext(f".//{{{DAV}}}displayname", "")
                 cal_url = f"https://caldav.fastmail.com{href}" if href.startswith("/") else href
                 cal = caldav.Calendar(client=self._client, url=cal_url, name=name)
@@ -271,7 +271,7 @@ class CalDAVClient:
         for e in events:
             if not e.uid:
                 # No UID — can't deduplicate, keep it
-                seen[("" , id(e).__str__())] = e
+                seen[(""  , id(e).__str__())] = e
                 continue
             key = (e.uid, e.recurrence_id or "")
             if key not in seen:
@@ -355,14 +355,20 @@ class CalDAVClient:
     def create_event(
         self,
         summary: str,
-        start: datetime,
-        end: datetime,
+        start: datetime | date,
+        end: datetime | date,
         calendar_name: str | None = None,
         location: str = "",
         description: str = "",
         attendees: list[str] | None = None,
+        all_day: bool = False,
     ) -> Event:
-        """Create a new calendar event."""
+        """Create a new calendar event.
+
+        For all-day events, pass date objects (not datetime) or set all_day=True.
+        All-day events use VALUE=DATE per RFC 5545 §3.6.1, with DTEND set to
+        the day *after* the last day of the event.
+        """
         self._ensure_connected()
 
         calendars = self._calendars
@@ -379,13 +385,38 @@ class CalDAVClient:
             for addr in attendees:
                 attendee_lines += f"\nATTENDEE;RSVP=TRUE:mailto:{addr}"
 
+        # Detect all-day: explicit flag, or both start/end are date (not datetime)
+        is_all_day = all_day or (
+            isinstance(start, date) and not isinstance(start, datetime)
+            and isinstance(end, date) and not isinstance(end, datetime)
+        )
+
+        if is_all_day:
+            # Coerce to date if datetime was passed
+            start_date = start if isinstance(start, date) and not isinstance(start, datetime) else start.date() if isinstance(start, datetime) else start
+            end_date = end if isinstance(end, date) and not isinstance(end, datetime) else end.date() if isinstance(end, datetime) else end
+            # RFC 5545: DTEND is exclusive — a 1-day event on May 5 needs
+            # DTEND:20260506. If start == end, bump end by 1 day.
+            if end_date <= start_date:
+                end_date = start_date + timedelta(days=1)
+            dt_start_line = f"DTSTART;VALUE=DATE:{start_date.strftime('%Y%m%d')}"
+            dt_end_line = f"DTEND;VALUE=DATE:{end_date.strftime('%Y%m%d')}"
+        else:
+            # Timed event — ensure datetime, normalize to UTC
+            if isinstance(start, date) and not isinstance(start, datetime):
+                start = datetime(start.year, start.month, start.day, tzinfo=timezone.utc)
+            if isinstance(end, date) and not isinstance(end, datetime):
+                end = datetime(end.year, end.month, end.day, tzinfo=timezone.utc)
+            dt_start_line = f"DTSTART:{start.strftime('%Y%m%dT%H%M%SZ')}"
+            dt_end_line = f"DTEND:{end.strftime('%Y%m%dT%H%M%SZ')}"
+
         ical = f"""BEGIN:VCALENDAR
 VERSION:2.0
 PRODID:-//Courier//AI-Native Calendar//EN
 BEGIN:VEVENT
 SUMMARY:{summary}
-DTSTART:{start.strftime('%Y%m%dT%H%M%SZ')}
-DTEND:{end.strftime('%Y%m%dT%H%M%SZ')}
+{dt_start_line}
+{dt_end_line}
 LOCATION:{location}
 DESCRIPTION:{description}{attendee_lines}
 STATUS:CONFIRMED
