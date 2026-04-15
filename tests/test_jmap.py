@@ -148,3 +148,120 @@ class TestEmailSummary:
         s = make_email().summary()
         expected = {"id", "thread_id", "from", "to", "subject", "date", "body", "unread", "flagged", "has_attachment"}
         assert set(s.keys()) == expected
+
+
+# ── Calendar invite MIME detection ─────────────────────────────────────────
+
+
+class TestCalendarInviteDetection:
+    """Test _has_calendar_part and has_calendar_invite field on parsed emails."""
+
+    def test_has_calendar_part_simple(self):
+        structure = {"type": "text/calendar"}
+        assert JMAPClient._has_calendar_part(structure) is True
+
+    def test_has_calendar_part_nested(self):
+        """Calendar part nested inside multipart/mixed."""
+        structure = {
+            "type": "multipart/mixed",
+            "subParts": [
+                {"type": "text/plain"},
+                {"type": "text/calendar"},
+            ],
+        }
+        assert JMAPClient._has_calendar_part(structure) is True
+
+    def test_has_calendar_part_deeply_nested(self):
+        """Calendar part inside multipart/alternative inside multipart/mixed."""
+        structure = {
+            "type": "multipart/mixed",
+            "subParts": [
+                {
+                    "type": "multipart/alternative",
+                    "subParts": [
+                        {"type": "text/plain"},
+                        {"type": "text/html"},
+                        {"type": "text/calendar"},
+                    ],
+                },
+            ],
+        }
+        assert JMAPClient._has_calendar_part(structure) is True
+
+    def test_no_calendar_part(self):
+        structure = {
+            "type": "multipart/mixed",
+            "subParts": [
+                {"type": "text/plain"},
+                {"type": "text/html"},
+            ],
+        }
+        assert JMAPClient._has_calendar_part(structure) is False
+
+    def test_none_structure(self):
+        assert JMAPClient._has_calendar_part(None) is False
+
+    def test_empty_structure(self):
+        assert JMAPClient._has_calendar_part({}) is False
+
+    def test_parse_email_sets_calendar_flag(self):
+        """Full _parse_email pipeline sets has_calendar_invite from bodyStructure."""
+        from courier.config import AccountConfig
+        acct = AccountConfig(account_id="x", provider="fastmail", api_token="x")
+        client = JMAPClient(acct)
+
+        raw = {
+            "id": "cal-msg",
+            "threadId": "t1",
+            "mailboxIds": {"inbox": True},
+            "from": [{"name": "Jeannie", "email": "jeannie@example.com"}],
+            "to": [{"email": "jim@hi-team.net"}],
+            "cc": [],
+            "subject": "Catch up",
+            "receivedAt": "2026-04-14T12:00:00Z",
+            "preview": "Looking forward to chatting.",
+            "textBody": [{"partId": "1"}],
+            "bodyStructure": {
+                "type": "multipart/mixed",
+                "subParts": [
+                    {"type": "text/plain", "partId": "1"},
+                    {"type": "text/calendar", "partId": "2"},
+                ],
+            },
+            "bodyValues": {"1": {"value": "Looking forward to chatting."}},
+            "keywords": {},
+            "hasAttachment": True,
+            "inReplyTo": None,
+            "references": [],
+            "size": 3000,
+        }
+        email = client._parse_email(raw)
+        assert email.has_calendar_invite is True
+
+    def test_parse_email_no_calendar(self):
+        """Normal email without calendar part has False flag."""
+        from courier.config import AccountConfig
+        acct = AccountConfig(account_id="x", provider="fastmail", api_token="x")
+        client = JMAPClient(acct)
+
+        raw = {
+            "id": "normal-msg",
+            "threadId": "t1",
+            "mailboxIds": {"inbox": True},
+            "from": [{"name": "Alice", "email": "alice@example.com"}],
+            "to": [{"email": "jim@hi-team.net"}],
+            "cc": [],
+            "subject": "Hello",
+            "receivedAt": "2026-04-14T12:00:00Z",
+            "preview": "Just checking in.",
+            "textBody": [{"partId": "1"}],
+            "bodyStructure": {"type": "text/plain", "partId": "1"},
+            "bodyValues": {"1": {"value": "Just checking in."}},
+            "keywords": {},
+            "hasAttachment": False,
+            "inReplyTo": None,
+            "references": [],
+            "size": 1500,
+        }
+        email = client._parse_email(raw)
+        assert email.has_calendar_invite is False

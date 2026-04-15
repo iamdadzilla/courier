@@ -424,6 +424,16 @@ class TestGuards:
         assert classify_email(e_flagged, ruleset=ruleset).classification == "actionable"
         assert classify_email(e_normal, ruleset=ruleset).classification == "fyi"
 
+    def test_requires_calendar_invite(self):
+        ruleset = TriageRuleset(rules=[
+            TriageRule(name="cal", classification="actionable",
+                       requires_calendar_invite=True),
+        ])
+        e_cal = make_email(has_calendar_invite=True)
+        e_normal = make_email(has_calendar_invite=False)
+        assert classify_email(e_cal, ruleset=ruleset).classification == "actionable"
+        assert classify_email(e_normal, ruleset=ruleset).classification == "fyi"
+
 
 # ── Reason formatting ──────────────────────────────────────────────
 
@@ -606,6 +616,46 @@ class TestDefaultRulesIntegration:
             preview="Hey friends, this is a reminder",
         )
         assert classify_email(e, ruleset=ruleset).classification == "bulk"
+
+    def test_calendar_invite_mime_is_actionable(self):
+        """Email with text/calendar MIME part should be actionable regardless of subject."""
+        ruleset = load_rules()
+        e = make_email(
+            from_address="jeannie@example.com",
+            subject="Catch up",
+            body_text="Looking forward to chatting.",
+            preview="Looking forward to chatting.",
+            has_calendar_invite=True,
+        )
+        result = classify_email(e, ruleset=ruleset)
+        assert result.classification == "actionable"
+        assert result.confidence >= 0.9
+
+    def test_calendar_invite_mime_beats_unknown_sender(self):
+        """Calendar invite from unknown sender still gets actionable, not fyi."""
+        ruleset = load_rules()
+        e = make_email(
+            from_address="stranger@external.com",
+            subject="Quick sync",
+            body_text="Join us for a quick sync.",
+            preview="Join us for a quick sync.",
+            has_calendar_invite=True,
+        )
+        result = classify_email(e, ruleset=ruleset)
+        assert result.classification == "actionable"
+
+    def test_calendar_invite_mime_beats_bulk_body(self):
+        """Calendar invite should override what would otherwise be bulk."""
+        ruleset = load_rules()
+        e = make_email(
+            from_address="someone@company.com",
+            subject="Team meeting",
+            body_text="Join us for a free session overview.",
+            preview="Join us for a free session overview.",
+            has_calendar_invite=True,
+        )
+        result = classify_email(e, ruleset=ruleset)
+        assert result.classification == "actionable"
 
     def test_no_signals_is_fyi(self):
         ruleset = load_rules()

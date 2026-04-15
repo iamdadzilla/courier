@@ -281,3 +281,66 @@ class TestFreeBusy:
         # 15-min gap between 10:15 and 10:30, slot_minutes=30 → excluded
         free = client.free_busy(start=start, end=end, slot_minutes=30)
         assert len(free) == 0
+
+
+# ── Event deduplication ──────────────────────────────────────────────
+
+
+class TestEventDedup:
+    """Test _deduplicate_events logic."""
+
+    def test_identical_uid_deduped(self):
+        events = [
+            make_event(uid="same-uid", summary="Meeting", calendar_name="Cal1"),
+            make_event(uid="same-uid", summary="Meeting", calendar_name="Cal2"),
+        ]
+        result = CalDAVClient._deduplicate_events(events)
+        assert len(result) == 1
+
+    def test_different_uid_kept(self):
+        events = [
+            make_event(uid="uid-1", summary="Meeting A"),
+            make_event(uid="uid-2", summary="Meeting B"),
+        ]
+        result = CalDAVClient._deduplicate_events(events)
+        assert len(result) == 2
+
+    def test_same_uid_different_recurrence_id_kept(self):
+        """Recurring event instances with different recurrence_id are distinct."""
+        events = [
+            make_event(uid="recurring-uid", recurrence_id="20260414T090000Z"),
+            make_event(uid="recurring-uid", recurrence_id="20260421T090000Z"),
+        ]
+        result = CalDAVClient._deduplicate_events(events)
+        assert len(result) == 2
+
+    def test_same_uid_same_recurrence_id_deduped(self):
+        events = [
+            make_event(uid="recurring-uid", recurrence_id="20260414T090000Z",
+                       calendar_name="Cal1"),
+            make_event(uid="recurring-uid", recurrence_id="20260414T090000Z",
+                       calendar_name="Cal2"),
+        ]
+        result = CalDAVClient._deduplicate_events(events)
+        assert len(result) == 1
+
+    def test_no_uid_events_kept(self):
+        """Events with empty UID can't be deduped — keep all."""
+        events = [
+            make_event(uid="", summary="Mystery 1"),
+            make_event(uid="", summary="Mystery 2"),
+        ]
+        result = CalDAVClient._deduplicate_events(events)
+        assert len(result) == 2
+
+    def test_first_seen_wins(self):
+        """When deduping, the first occurrence is kept."""
+        events = [
+            make_event(uid="dup-uid", calendar_name="Primary"),
+            make_event(uid="dup-uid", calendar_name="Secondary"),
+        ]
+        result = CalDAVClient._deduplicate_events(events)
+        assert result[0].calendar_name == "Primary"
+
+    def test_empty_list(self):
+        assert CalDAVClient._deduplicate_events([]) == []
