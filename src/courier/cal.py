@@ -139,15 +139,15 @@ class CalDAVClient:
         DAV = "DAV:"
         CALDAV = "urn:ietf:params:xml:ns:caldav"
         calendars = []
-        for resp in root.findall(f"{{{DAV}}}response"):
-            href = resp.findtext(f"{{{DAV}}}href", "")
+        for resp in root.findall(f"{{{{DAV}}}response"):
+            href = resp.findtext(f"{{{{DAV}}}href", "")
             # Skip the home-set collection itself
             home_path = home_url.replace("https://caldav.fastmail.com", "").rstrip("/")
             if href.rstrip("/") == home_path:
                 continue
             # Only include resources with <calendar/> in resourcetype
             rt = resp.find(f".//{{{DAV}}}resourcetype")
-            if rt is not None and rt.find(f"{{{CALDAV}}}calendar") is not None:
+            if rt is not None and rt.find(f"{{{{CALDAV}}}}calendar") is not None:
                 name = resp.findtext(f".//{{{DAV}}}displayname", "")
                 cal_url = f"https://caldav.fastmail.com{href}" if href.startswith("/") else href
                 cal = caldav.Calendar(client=self._client, url=cal_url, name=name)
@@ -256,9 +256,27 @@ class CalDAVClient:
             except Exception:
                 continue  # Skip inaccessible calendars
 
+        # Deduplicate by (uid, recurrence_id) — same event appearing
+        # in multiple calendars or via sync duplicates.
+        events = self._deduplicate_events(events)
+
         # Sort chronologically
         events.sort(key=lambda e: e.start)
         return events
+
+    @staticmethod
+    def _deduplicate_events(events: list[Event]) -> list[Event]:
+        """Remove duplicate events. Keeps first seen per (uid, recurrence_id)."""
+        seen: dict[tuple[str, str], Event] = {}
+        for e in events:
+            if not e.uid:
+                # No UID — can't deduplicate, keep it
+                seen[("" , id(e).__str__())] = e
+                continue
+            key = (e.uid, e.recurrence_id or "")
+            if key not in seen:
+                seen[key] = e
+        return list(seen.values())
 
     def get_today(self) -> list[Event]:
         """Get today's events."""

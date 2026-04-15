@@ -47,6 +47,7 @@ class Email:
     is_unread: bool
     is_flagged: bool
     has_attachment: bool
+    has_calendar_invite: bool = False  # True if any MIME part is text/calendar
     in_reply_to: str | None = None
     references: list[str] = field(default_factory=list)
     size: int = 0
@@ -73,8 +74,8 @@ class JMAPClient:
 
     MAIL_PROPERTIES = [
         "id", "threadId", "mailboxIds", "from", "to", "cc", "subject",
-        "receivedAt", "preview", "textBody", "bodyValues", "keywords",
-        "hasAttachment", "inReplyTo", "references", "size",
+        "receivedAt", "preview", "textBody", "bodyStructure", "bodyValues",
+        "keywords", "hasAttachment", "inReplyTo", "references", "size",
     ]
 
     def __init__(self, account: AccountConfig):
@@ -128,6 +129,21 @@ class JMAPClient:
         resp.raise_for_status()
         return resp.json()["methodResponses"]
 
+    @staticmethod
+    def _has_calendar_part(structure: dict[str, Any] | None) -> bool:
+        """Walk JMAP bodyStructure tree looking for text/calendar MIME parts."""
+        if not structure:
+            return False
+        if (structure.get("type", "") + "/" + structure.get("subtype", "")).lower() == "text/calendar":
+            return True
+        # JMAP also uses a flat "type" field like "text/calendar" in some implementations
+        if structure.get("type", "").lower() == "text/calendar":
+            return True
+        for sub in structure.get("subParts", []):
+            if JMAPClient._has_calendar_part(sub):
+                return True
+        return False
+
     def _parse_email(self, raw: dict[str, Any]) -> Email:
         """Parse JMAP Email object into our optimized representation."""
         from_addr = raw.get("from", [{}])
@@ -142,6 +158,9 @@ class JMAPClient:
                 body_text += body_values[part_id].get("value", "")
 
         keywords = raw.get("keywords", {})
+
+        # Detect calendar invite via MIME structure
+        has_calendar = self._has_calendar_part(raw.get("bodyStructure"))
 
         return Email(
             id=raw["id"],
@@ -158,6 +177,7 @@ class JMAPClient:
             is_unread=not keywords.get("$seen", False),
             is_flagged=keywords.get("$flagged", False),
             has_attachment=raw.get("hasAttachment", False),
+            has_calendar_invite=has_calendar,
             in_reply_to=raw.get("inReplyTo"),
             references=raw.get("references", []) or [],
             size=raw.get("size", 0),
