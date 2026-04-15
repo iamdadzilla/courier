@@ -37,6 +37,7 @@ def make_email(**overrides) -> Email:
         is_unread=True,
         is_flagged=False,
         has_attachment=False,
+        has_calendar_invite=False,
         in_reply_to=None,
         references=[],
         size=1500,
