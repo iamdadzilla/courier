@@ -46,6 +46,7 @@ class TriageRule:
     # Guards
     requires_known_contact: bool = False
     requires_unknown_contact: bool = False
+    requires_calendar_invite: bool = False
     max_size: int = 0  # 0 = no limit
     requires_thread: bool = False
     requires_flagged: bool = False
@@ -98,7 +99,7 @@ class TriageRuleset:
     sender_overrides: dict[str, SenderOverride] = field(default_factory=dict)
 
 
-# ── Loading ────────────────────────────────────────────────────────
+# ── Loading ──────────────────────────────────────────────────────
 
 
 def _parse_rules(data: dict[str, Any]) -> TriageRuleset:
@@ -152,6 +153,7 @@ def _parse_rules(data: dict[str, Any]) -> TriageRuleset:
             domain_pattern=r.get("domain_pattern", ""),
             requires_known_contact=req_known,
             requires_unknown_contact=req_unknown,
+            requires_calendar_invite=r.get("requires_calendar_invite", False),
             max_size=raw_max_size,
             requires_thread=r.get("requires_thread", False),
             requires_flagged=r.get("requires_flagged", False),
@@ -245,6 +247,8 @@ def _check_guards(
         return False
     if rule.requires_unknown_contact and is_known:
         return False
+    if rule.requires_calendar_invite and not getattr(email, "has_calendar_invite", False):
+        return False
     if rule.max_size and email.size >= rule.max_size:
         return False
     if rule.requires_thread and not email.in_reply_to:
@@ -284,7 +288,7 @@ def classify_email(
     if ruleset is None:
         ruleset = load_rules()
 
-    # ── Step 1: Sender overrides ──────────────────────────────────
+    # ── Step 1: Sender overrides ──────────────────────────────
     from_lower = email.from_address.lower()
     if from_lower in ruleset.sender_overrides:
         override = ruleset.sender_overrides[from_lower]
@@ -294,7 +298,7 @@ def classify_email(
             reason=override.reason,
         )
 
-    # ── Step 2: Evaluate rules ────────────────────────────────────
+    # ── Step 2: Evaluate rules ────────────────────────────────
     subject_and_preview = f"{email.subject} {email.preview}"
     body_head = email.body_text[:500]
     is_known = _is_known_contact(state, account_id, email.from_address)
@@ -361,7 +365,7 @@ def classify_email(
                 reason=reason,
             )
 
-    # ── Step 3: Default fallthrough ───────────────────────────────
+    # ── Step 3: Default fallthrough ───────────────────────────
     return TriageResult(FYI_DEFAULT, 0.5, "no strong signals detected")
 
 
