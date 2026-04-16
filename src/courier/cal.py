@@ -295,11 +295,17 @@ class CalDAVClient:
         end: datetime | None = None,
         slot_minutes: int = 30,
         localize: bool = True,
+        working_hours: tuple[int, int] | None = None,
+        working_days: tuple[int, ...] = (0, 1, 2, 3, 4),  # Mon-Fri
     ) -> list[dict[str, Any]]:
         """Find free time slots in a date range.
 
         Returns list of free slots as {start, end, duration_min}.
         If localize=True, times are converted to self.local_tz.
+
+        working_hours: (start_hour, end_hour) in local tz. Pass None to disable
+          the constraint and return 24/7 gaps.
+        working_days: weekday ints (Mon=0..Sun=6). Default Mon-Fri.
         """
         if start is None:
             start = datetime.now(timezone.utc)
@@ -320,34 +326,55 @@ class CalDAVClient:
             else:
                 merged.append((b_start, b_end))
 
-        # Find gaps
-        tz = self.local_tz if localize else None
-        free: list[dict[str, Any]] = []
+        # Find raw gaps
+        raw_gaps: list[tuple[datetime, datetime]] = []
         current = start
         for b_start, b_end in merged:
             if current < b_start:
-                gap_minutes = int((b_start - current).total_seconds() / 60)
-                if gap_minutes >= slot_minutes:
-                    s = current.astimezone(tz) if tz else current
-                    e = b_start.astimezone(tz) if tz else b_start
-                    free.append({
-                        "start": s.isoformat(),
-                        "end": e.isoformat(),
-                        "duration_min": gap_minutes,
-                    })
+                raw_gaps.append((current, b_start))
             current = max(current, b_end)
-
         if current < end:
-            gap_minutes = int((end - current).total_seconds() / 60)
+            raw_gaps.append((current, end))
+
+        # Split/trim gaps by working hours (local tz) and working days
+        tz = self.local_tz if localize else timezone.utc
+        constrained: list[tuple[datetime, datetime]] = []
+        if working_hours is None:
+            constrained = raw_gaps
+        else:
+            wh_start, wh_end = working_hours
+            for g_start, g_end in raw_gaps:
+                gs_local = g_start.astimezone(tz)
+                ge_local = g_end.astimezone(tz)
+                # Walk day-by-day
+                day = gs_local.date()
+                while day <= ge_local.date():
+                    if day.weekday() in working_days:
+                        day_open = datetime.combine(
+                            day, datetime.min.time(), tzinfo=tz
+                        ).replace(hour=wh_start)
+                        day_close = datetime.combine(
+                            day, datetime.min.time(), tzinfo=tz
+                        ).replace(hour=wh_end)
+                        slot_s = max(gs_local, day_open)
+                        slot_e = min(ge_local, day_close)
+                        if slot_s < slot_e:
+                            constrained.append((slot_s, slot_e))
+                    day += timedelta(days=1)
+
+        # Emit slots meeting min duration
+        out_tz = self.local_tz if localize else None
+        free: list[dict[str, Any]] = []
+        for s_dt, e_dt in constrained:
+            gap_minutes = int((e_dt - s_dt).total_seconds() / 60)
             if gap_minutes >= slot_minutes:
-                s = current.astimezone(tz) if tz else current
-                e = end.astimezone(tz) if tz else end
+                s = s_dt.astimezone(out_tz) if out_tz else s_dt
+                e = e_dt.astimezone(out_tz) if out_tz else e_dt
                 free.append({
                     "start": s.isoformat(),
                     "end": e.isoformat(),
                     "duration_min": gap_minutes,
                 })
-
         return free
 
     # ── Mutation operations ──────────────────────────────────────────

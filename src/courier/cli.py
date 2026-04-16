@@ -263,15 +263,22 @@ async def cmd_free(args):
     cal = CalDAVClient(account)
     cal.connect()
 
-    slots = cal.free_busy(slot_minutes=args.min_minutes)
+    wh = None if args.all_hours else (args.start_hour, args.end_hour)
+    slots = cal.free_busy(slot_minutes=args.min_minutes, working_hours=wh)
     if not slots:
         print("No free slots found.")
         return
 
     print(f"Free slots (≥{args.min_minutes}min):\n")
     for s in slots:
-        start = datetime.fromisoformat(s["start"]).strftime("%a %b %d %H:%M")
-        end = datetime.fromisoformat(s["end"]).strftime("%H:%M")
+        s_dt = datetime.fromisoformat(s["start"])
+        e_dt = datetime.fromisoformat(s["end"])
+        start = s_dt.strftime("%a %b %d %H:%M")
+        # Show end date when slot crosses midnight
+        if s_dt.date() == e_dt.date():
+            end = e_dt.strftime("%H:%M")
+        else:
+            end = e_dt.strftime("%a %b %d %H:%M")
         print(f"  {start}–{end}  ({s['duration_min']}min)")
 
 
@@ -349,6 +356,10 @@ def main():
     # free
     p = sub.add_parser("free", help="Find free time slots")
     p.add_argument("-m", "--min-minutes", type=int, default=30)
+    p.add_argument("--all-hours", action="store_true",
+                   help="Include 24/7 gaps (default: Mon-Fri 9-17 local)")
+    p.add_argument("--start-hour", type=int, default=9)
+    p.add_argument("--end-hour", type=int, default=17)
 
     # status
     sub.add_parser("status", help="Connection status")
