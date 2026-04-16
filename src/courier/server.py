@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any
 
 from mcp.server import Server
@@ -429,14 +429,25 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
 
         elif name == "calendar_create":
             cal = _get_caldav()
+            # Detect all-day: bare date strings like "2026-05-05" (no T)
+            raw_start = arguments["start"]
+            raw_end = arguments["end"]
+            is_all_day = "T" not in raw_start and "T" not in raw_end
+            if is_all_day:
+                start_val: date | datetime = date.fromisoformat(raw_start)
+                end_val: date | datetime = date.fromisoformat(raw_end)
+            else:
+                start_val = datetime.fromisoformat(raw_start)
+                end_val = datetime.fromisoformat(raw_end)
             event = cal.create_event(
                 summary=arguments["summary"],
-                start=datetime.fromisoformat(arguments["start"]),
-                end=datetime.fromisoformat(arguments["end"]),
+                start=start_val,
+                end=end_val,
                 location=arguments.get("location", ""),
                 description=arguments.get("description", ""),
                 calendar_name=arguments.get("calendar"),
                 attendees=arguments.get("attendees"),
+                all_day=is_all_day,
             )
             return _text(event.summary_dict(local_tz=cal.local_tz))
 

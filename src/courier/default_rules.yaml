@@ -34,13 +34,21 @@ sender_overrides: {}
 #   domain_pattern:  Regex matched against sender address (for domain-level matching)
 #
 # Guards (optional):
-#   requires_known_contact: true  — only match if we've sent to this person before
+#   requires_known_contact: true   — only match if we've sent to this person before
 #   requires_unknown_contact: true — only match if we've NEVER sent to this person
-#   max_size: 50000              — only match if email size < this
-#   requires_thread: true        — only match if email is part of a thread (in_reply_to set)
-#   requires_flagged: true       — only match if email is user-flagged
+#   requires_calendar_invite: true — only match if email has text/calendar MIME part (.ics)
+#   max_size: 50000                — only match if email size < this
+#   requires_thread: true          — only match if email is part of a thread (in_reply_to set)
+#   requires_flagged: true         — only match if email is user-flagged
 
 rules:
+  # ── Calendar invite MIME (highest priority — .ics is definitive) ─────
+  - name: calendar-invite-mime
+    classification: actionable
+    confidence: 0.95
+    reason: "calendar invite (.ics attachment)"
+    requires_calendar_invite: true
+
   # ── Bulk detection (check first — most emails are bulk) ──────
   - name: noreply-sender
     classification: bulk
