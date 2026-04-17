@@ -28,3 +28,29 @@ async def test_move_to_sandbox_by_path(live_jmap, self_sent_email, sandbox_mailb
     inbox_id = await live_jmap.get_mailbox_id("inbox")
     assert sandbox_mailbox_id in refreshed.mailbox_ids
     assert inbox_id not in refreshed.mailbox_ids
+
+
+@pytest.mark.asyncio
+async def test_label_add_preserves_inbox(live_jmap, self_sent_email, sandbox_mailbox_id):
+    inbox_id = await live_jmap.get_mailbox_id("inbox")
+    await live_jmap.set_mailbox_memberships(
+        [self_sent_email.id], ["Courier/Tests"], add=True,
+    )
+    refreshed = await live_jmap.get_email(self_sent_email.id)
+    assert sandbox_mailbox_id in refreshed.mailbox_ids
+    assert inbox_id in refreshed.mailbox_ids, (
+        "email_label should not remove existing membership"
+    )
+
+
+@pytest.mark.asyncio
+async def test_label_remove(live_jmap, self_sent_email, sandbox_mailbox_id):
+    # Add then remove
+    await live_jmap.set_mailbox_memberships(
+        [self_sent_email.id], ["Courier/Tests"], add=True,
+    )
+    await live_jmap.set_mailbox_memberships(
+        [self_sent_email.id], ["Courier/Tests"], add=False,
+    )
+    refreshed = await live_jmap.get_email(self_sent_email.id)
+    assert sandbox_mailbox_id not in refreshed.mailbox_ids

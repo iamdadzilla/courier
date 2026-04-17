@@ -449,6 +449,17 @@ async def cmd_move(args):
         print(f"Moved {args.email_id} → {result['mailbox_name']} ({result['mailbox_id']})")
 
 
+async def cmd_label(args):
+    config = CourierConfig.load()
+    account = config.get_account()
+    async with JMAPClient(account) as jmap:
+        await jmap.set_mailbox_memberships(
+            [args.email_id], [args.label], add=not args.remove
+        )
+        verb = "Removed" if args.remove else "Added"
+        print(f"{verb} label {args.label} on {args.email_id}")
+
+
 def main():
     parser = argparse.ArgumentParser(
         prog="courier",
@@ -513,6 +524,12 @@ def main():
     p.add_argument("email_id")
     p.add_argument("folder", help="Mailbox ID, name, or path (e.g. 'Clients/Guardian')")
 
+    # label
+    p = sub.add_parser("label", help="Add/remove a label")
+    p.add_argument("email_id")
+    p.add_argument("label")
+    p.add_argument("--remove", action="store_true")
+
     # status
     sub.add_parser("status", help="Connection status")
 
@@ -535,6 +552,7 @@ def main():
         "download": cmd_download,
         "mailboxes": cmd_mailboxes,
         "move": cmd_move,
+        "label": cmd_label,
         "status": cmd_status,
     }
 

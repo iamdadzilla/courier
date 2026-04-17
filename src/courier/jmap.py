@@ -642,6 +642,40 @@ class JMAPClient:
         )
         return {"mailbox_id": target_id, "mailbox_name": name}
 
+    async def set_mailbox_memberships(
+        self,
+        email_ids: list[str],
+        targets: list[str],
+        add: bool = True,
+    ) -> dict[str, Any]:
+        """Add or remove mailbox memberships without touching other memberships.
+
+        Uses Email/set patch form: mailboxIds/<id>: true (or null to remove).
+        Non-destructive — existing memberships are preserved.
+        """
+        mailboxes = await self.get_mailboxes()
+        target_ids = [self._resolve_mailbox(t, mailboxes) for t in targets]
+
+        update = {}
+        for eid in email_ids:
+            patch = {}
+            for tid in target_ids:
+                patch[f"mailboxIds/{tid}"] = True if add else None
+            update[eid] = patch
+
+        await self._call([
+            [
+                "Email/set",
+                {"accountId": self.session.account_id, "update": update},
+                "0",
+            ],
+        ])
+        name_by_id = {mb["id"]: mb.get("name", "") for mb in mailboxes}
+        return {
+            "updated": len(email_ids),
+            "labels": [{"id": tid, "name": name_by_id.get(tid, "")} for tid in target_ids],
+        }
+
     async def set_keywords(
         self, email_ids: list[str], keywords: dict[str, bool]
     ) -> None:

@@ -318,6 +318,23 @@ TOOLS = [
             "required": ["email_ids", "to"],
         },
     ),
+    Tool(
+        name="email_label",
+        description=(
+            "Add or remove mailbox memberships without touching other memberships. "
+            "Use for multi-label workflows. For filing (removing from inbox), "
+            "prefer email_move."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "email_ids": {"type": "array", "items": {"type": "string"}},
+                "labels": {"type": "array", "items": {"type": "string"}},
+                "add": {"type": "boolean", "default": True},
+            },
+            "required": ["email_ids", "labels"],
+        },
+    ),
     # Meta
     Tool(
         name="courier_status",
@@ -540,6 +557,13 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
             ids = _ensure_list(arguments["email_ids"])
             result = await jmap.move_emails_by_name(ids, arguments["to"])
             return _text({"moved": len(ids), **result})
+
+        elif name == "email_label":
+            jmap = await _get_jmap()
+            ids = _ensure_list(arguments["email_ids"])
+            labels = _ensure_list(arguments["labels"])
+            add = arguments.get("add", True)
+            return _text(await jmap.set_mailbox_memberships(ids, labels, add=add))
 
         # ── Meta tools ───────────────────────────────────────────
         elif name == "courier_status":
