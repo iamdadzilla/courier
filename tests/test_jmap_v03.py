@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from courier.jmap import JMAPClient
 from tests.conftest import make_email
 
 # ── Email dataclass new fields (Task 8) ─────────────────────────────
@@ -175,3 +176,83 @@ def test_resolve_mailbox_not_found_raises():
     mailboxes = [{"id": "a", "name": "Inbox", "parentId": None}]
     with pytest.raises(ValueError, match="not found"):
         JMAPClient._resolve_mailbox("Nonexistent", mailboxes)
+
+
+# ── Reply-header composition (Task 14) ──────────────────────────────
+
+
+def test_build_reply_subject_adds_re_prefix():
+    original = make_email(subject="Weekly sync")
+    headers = JMAPClient._build_reply_headers(original, body="hi", cc=None)
+    assert headers["subject"] == "Re: Weekly sync"
+
+
+def test_build_reply_subject_skips_duplicate_re():
+    original = make_email(subject="Re: Weekly sync")
+    headers = JMAPClient._build_reply_headers(original, body="hi", cc=None)
+    assert headers["subject"] == "Re: Weekly sync"
+
+
+def test_build_reply_subject_skips_case_insensitive_re():
+    original = make_email(subject="re: WEEKLY")
+    headers = JMAPClient._build_reply_headers(original, body="hi", cc=None)
+    assert headers["subject"] == "re: WEEKLY"
+
+
+def test_build_reply_in_reply_to_uses_original_message_id():
+    original = make_email(message_id=["<orig@example.com>"])
+    headers = JMAPClient._build_reply_headers(original, body="hi", cc=None)
+    assert headers["in_reply_to"] == "<orig@example.com>"
+
+
+def test_build_reply_references_chains():
+    original = make_email(
+        message_id=["<orig@example.com>"],
+        references=["<a@example.com>", "<b@example.com>"],
+    )
+    headers = JMAPClient._build_reply_headers(original, body="hi", cc=None)
+    assert headers["references"] == [
+        "<a@example.com>", "<b@example.com>", "<orig@example.com>",
+    ]
+
+
+def test_build_reply_references_no_duplicate():
+    original = make_email(
+        message_id=["<orig@example.com>"],
+        references=["<orig@example.com>"],
+    )
+    headers = JMAPClient._build_reply_headers(original, body="hi", cc=None)
+    assert headers["references"] == ["<orig@example.com>"]
+
+
+def test_build_reply_to_uses_reply_to_if_set():
+    original = make_email(
+        from_address="sender@example.com",
+        reply_to_addrs=["desk@example.com"],
+    )
+    headers = JMAPClient._build_reply_headers(original, body="hi", cc=None)
+    assert headers["to"] == [{"email": "desk@example.com"}]
+
+
+def test_build_reply_to_falls_back_to_from():
+    original = make_email(from_address="sender@example.com", from_name="Sender")
+    headers = JMAPClient._build_reply_headers(original, body="hi", cc=None)
+    assert headers["to"] == [{"name": "Sender", "email": "sender@example.com"}]
+
+
+def test_build_reply_include_quote_prepends_attribution():
+    original = make_email(
+        from_address="sender@example.com",
+        from_name="Sender",
+        date="2026-04-17T12:00:00Z",
+        body_text="Original message body.",
+    )
+    headers = JMAPClient._build_reply_headers(
+        original, body="my reply", cc=None, include_quote=True,
+    )
+    assert "my reply" in headers["body"]
+    assert (
+        "On 2026-04-17T12:00:00Z, Sender <sender@example.com> wrote:"
+        in headers["body"]
+    )
+    assert "> Original message body." in headers["body"]

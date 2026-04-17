@@ -288,6 +288,59 @@ class JMAPClient:
             )
         return matches[0]["id"]
 
+    @staticmethod
+    def _build_reply_headers(
+        original: "Email",
+        body: str,
+        cc: list[dict[str, str]] | None,
+        include_quote: bool = False,
+    ) -> dict[str, Any]:
+        """Compose reply fields from the original email.
+
+        Returns a dict with keys: subject, in_reply_to, references, to, cc, body.
+        """
+        # Subject: add "Re: " if not already there (case-insensitive)
+        subj = original.subject or ""
+        if subj.lower().startswith("re:"):
+            reply_subject = subj
+        else:
+            reply_subject = f"Re: {subj}"
+
+        # In-Reply-To: first Message-ID header of the original
+        orig_mid = original.message_id[0] if original.message_id else ""
+
+        # References: original.references + original Message-ID (deduped, ordered)
+        refs = list(original.references or [])
+        if orig_mid and orig_mid not in refs:
+            refs.append(orig_mid)
+
+        # To: Reply-To if present, else From
+        if original.reply_to_addrs:
+            to = [{"email": addr} for addr in original.reply_to_addrs]
+        else:
+            to_entry: dict[str, str] = {"email": original.from_address}
+            if original.from_name:
+                to_entry["name"] = original.from_name
+            to = [to_entry]
+
+        # Body: optionally prepend quoted original
+        if include_quote and original.body_text:
+            attribution = (
+                f"On {original.date}, {original.from_name} "
+                f"<{original.from_address}> wrote:\n"
+            )
+            quoted = "\n".join(f"> {line}" for line in original.body_text.splitlines())
+            body = f"{body}\n\n{attribution}{quoted}"
+
+        return {
+            "subject": reply_subject,
+            "in_reply_to": orig_mid,
+            "references": refs,
+            "to": to,
+            "cc": cc,
+            "body": body,
+        }
+
     def _parse_email(self, raw: dict[str, Any]) -> Email:
         """Parse JMAP Email object into our optimized representation."""
         from_addr = raw.get("from", [{}])
