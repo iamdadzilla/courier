@@ -233,6 +233,28 @@ class JMAPClient:
         walk(structure or {})
         return found
 
+    @staticmethod
+    def _compute_path(mailbox_id: str, mailboxes: list[dict[str, Any]]) -> str:
+        """Walk parentId chain to build a slash-separated path.
+
+        Cycle-safe: bails out after 20 hops.
+        """
+        by_id = {mb["id"]: mb for mb in mailboxes}
+        parts: list[str] = []
+        seen: set[str] = set()
+        cur = mailbox_id
+        for _ in range(20):
+            if cur in seen or cur not in by_id:
+                break
+            seen.add(cur)
+            mb = by_id[cur]
+            parts.append(mb.get("name", ""))
+            parent = mb.get("parentId")
+            if not parent:
+                break
+            cur = parent
+        return "/".join(reversed(parts))
+
     def _parse_email(self, raw: dict[str, Any]) -> Email:
         """Parse JMAP Email object into our optimized representation."""
         from_addr = raw.get("from", [{}])

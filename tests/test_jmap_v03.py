@@ -96,3 +96,34 @@ def test_normalize_utcdate_rejects_garbage():
     from courier.jmap import JMAPClient
     with pytest.raises(ValueError, match="Invalid ISO-8601"):
         JMAPClient._normalize_utcdate("not-a-date")
+
+
+# ── Mailbox path computation (Task 9) ───────────────────────────────
+
+def test_compute_path_for_root_mailbox():
+    from courier.jmap import JMAPClient
+    mailboxes = [
+        {"id": "a", "name": "Inbox", "parentId": None},
+    ]
+    assert JMAPClient._compute_path("a", mailboxes) == "Inbox"
+
+
+def test_compute_path_for_nested():
+    from courier.jmap import JMAPClient
+    mailboxes = [
+        {"id": "root", "name": "Clients", "parentId": None},
+        {"id": "child", "name": "Guardian", "parentId": "root"},
+    ]
+    assert JMAPClient._compute_path("child", mailboxes) == "Clients/Guardian"
+
+
+def test_compute_path_handles_cycle_safely():
+    """A mis-configured account with a parent cycle should not infinite-loop."""
+    from courier.jmap import JMAPClient
+    mailboxes = [
+        {"id": "a", "name": "A", "parentId": "b"},
+        {"id": "b", "name": "B", "parentId": "a"},
+    ]
+    # Should return *something* without hanging
+    result = JMAPClient._compute_path("a", mailboxes)
+    assert "A" in result
