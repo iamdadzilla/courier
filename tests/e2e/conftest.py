@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import os
 import uuid
+import warnings
 
 import pytest
 import pytest_asyncio
@@ -89,24 +90,44 @@ async def self_sent_email(live_jmap, live_config):
         body=f"E2E marker: {marker}\n",
     )
 
-    # Poll inbox for the message by subject (up to ~10 s)
+    # Poll INBOX specifically for the message by subject (up to ~10 s).
+    # Filtering by mailbox_id avoids racing the Sent copy — search_emails
+    # without a mailbox filter may surface either depending on which lands
+    # in the JMAP index first.
+    inbox_id = await live_jmap.get_mailbox_id("inbox")
     received = None
     for _ in range(10):
-        emails = await live_jmap.search_emails(subject=subject, limit=5)
+        emails = await live_jmap.search_emails(
+            subject=subject, mailbox_id=inbox_id, limit=5,
+        )
         if emails:
             received = emails[0]
             break
         await asyncio.sleep(1)
     if not received:
+        # Clean up the sent copy before failing — otherwise it leaks into
+        # Sent over flaky runs.
+        try:
+            await live_jmap.trash([sent_id])
+        except Exception as exc:
+            warnings.warn(
+                f"Teardown failed to trash sent copy {sent_id}: {exc}",
+                stacklevel=1,
+            )
         raise RuntimeError(f"Self-sent email {subject!r} did not arrive within 10s")
 
     yield received
 
-    # Teardown: trash both sent and received copies
+    # Teardown: trash both sent and received copies.
+    # Warn (don't raise) on failure so cleanup issues don't mask test
+    # failures, but stay visible under -W error or in warnings output.
     try:
         await live_jmap.trash([received.id, sent_id])
-    except Exception:
-        pass
+    except Exception as exc:
+        warnings.warn(
+            f"Teardown failed to trash {received.id}/{sent_id}: {exc}",
+            stacklevel=1,
+        )
 
 
 @pytest.fixture(scope="session")
