@@ -3,6 +3,28 @@
 All notable changes to Courier are documented here. Format loosely based on
 [Keep a Changelog](https://keepachangelog.com/); versioning follows SemVer.
 
+## [0.3.2] — 2026-04-17
+
+### Changed
+- **PyPI package renamed from `courier-mcp` to `ai-courier`** ahead of first
+  public PyPI release. Avoids collision with the unrelated `@trycourier/courier-mcp`
+  (Courier Inc.'s notification-API MCP server on npm) and positions the name
+  for cross-provider ambition — future Gmail / Exchange / Apple bindings
+  stay inside the same package rather than being stuck with a Fastmail-
+  flavored name.
+- Install changes from `pip install courier-mcp` → `pip install ai-courier`.
+- Everything else unchanged: repo stays `iamdadzilla/courier`, CLI verb
+  stays `courier`, MCP server command stays `courier-mcp`, project and
+  brand stay "Courier". Only the PyPI distribution name moves.
+
+## [0.3.1] — 2026-04-17
+
+### Added
+- **`courier test-cleanup`** — sweep stray `[courier-e2e*]` test artifacts
+  from all mailboxes to Trash. Idempotent; filters out already-trashed
+  matches. Addresses the fixture-teardown orphan problem surfaced after
+  the first live Fastmail-MCP-free sweep.
+
 ## [0.3.0] — 2026-04-17
 
 ### Added
