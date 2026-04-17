@@ -23,13 +23,16 @@ class TestNormalizeUtcdate:
     def test_datetime_without_z_gets_z(self):
         assert JMAPClient._normalize_utcdate("2026-04-11T14:30:00") == "2026-04-11T14:30:00Z"
 
-    def test_datetime_with_offset_unchanged(self):
-        val = "2026-04-11T14:30:00+05:00"
-        assert JMAPClient._normalize_utcdate(val) == val
+    def test_datetime_with_positive_offset_rejected(self):
+        """Non-UTC offsets are rejected — the caller must convert to UTC
+        explicitly. Silently shifting the instant would be a fallback."""
+        with pytest.raises(ValueError, match="must be UTC"):
+            JMAPClient._normalize_utcdate("2026-04-11T14:30:00+05:00")
 
-    def test_datetime_with_negative_offset_unchanged(self):
-        val = "2026-04-11T14:30:00-07:00"
-        assert JMAPClient._normalize_utcdate(val) == val
+    def test_datetime_with_negative_offset_rejected(self):
+        """Same rule for negative offsets."""
+        with pytest.raises(ValueError, match="must be UTC"):
+            JMAPClient._normalize_utcdate("2026-04-11T14:30:00-07:00")
 
     def test_datetime_with_z_unchanged(self):
         val = "2026-04-11T23:59:59Z"

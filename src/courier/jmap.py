@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any
 
 import httpx
@@ -366,16 +367,42 @@ class JMAPClient:
     def _normalize_utcdate(value: str) -> str:
         """Ensure a date string is full UTCDate for JMAP (RFC 8621).
 
-        JMAP's ``after`` and ``before`` filters require UTCDate format
-        (``YYYY-MM-DDTHH:MM:SSZ``).  Bare date strings like ``2026-04-11``
-        silently return no results on Fastmail.
+        JMAP's ``after`` and ``before`` filters require strict UTCDate
+        format (``YYYY-MM-DDTHH:MM:SSZ``) — Fastmail silently returns
+        empty results for anything non-conforming (bare dates, microseconds,
+        non-Z UTC offsets, non-UTC timezones).
+
+        Accepts any ISO-8601 string Python can parse and coerces it:
+            "2026-04-11"                    → "2026-04-11T00:00:00Z"
+            "2026-04-17T18:16:23"           → "2026-04-17T18:16:23Z"
+            "2026-04-17T18:16:23.454444+00:00" → "2026-04-17T18:16:23Z"
+            "2026-04-17T18:16:23Z"          → "2026-04-17T18:16:23Z"
+
+        Rejects non-UTC offsets (e.g. ``-05:00``) with ValueError — the
+        caller should convert to UTC explicitly rather than have the
+        normalizer silently shift the instant.
         """
+        # Bare date shortcut (keeps existing behavior for callers passing "2026-04-11")
         if "T" not in value:
-            # Bare date → start of day UTC
             return f"{value}T00:00:00Z"
-        if not value.endswith("Z") and "+" not in value and value[-6] != "-":
-            return f"{value}Z"
-        return value
+
+        # Parse. Handle trailing 'Z' (not accepted by fromisoformat before 3.11).
+        parseable = value[:-1] + "+00:00" if value.endswith("Z") else value
+        dt = datetime.fromisoformat(parseable)
+
+        if dt.tzinfo is None:
+            # Naive → treat as UTC (matches prior behavior of appending 'Z')
+            return dt.replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        if dt.utcoffset() != timezone.utc.utcoffset(dt):
+            raise ValueError(
+                f"UTCDate must be UTC (got offset {dt.utcoffset()}). "
+                f"Convert to UTC before passing to JMAP filter."
+            )
+
+        return dt.astimezone(timezone.utc).replace(microsecond=0).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"
+        )
 
     async def search_emails(
         self,
