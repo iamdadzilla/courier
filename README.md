@@ -22,7 +22,7 @@ Courier takes a different approach: connect directly to the open protocols (JMAP
 ## Quick Start
 
 ```bash
-pip install courier-mcp
+pip install ai-courier
 
 # Configure your Fastmail account
 courier setup
