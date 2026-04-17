@@ -90,13 +90,13 @@ async def self_sent_email(live_jmap, live_config):
         body=f"E2E marker: {marker}\n",
     )
 
-    # Poll INBOX specifically for the message by subject (up to ~10 s).
+    # Poll INBOX specifically for the message by subject (up to ~30 s).
     # Filtering by mailbox_id avoids racing the Sent copy — search_emails
     # without a mailbox filter may surface either depending on which lands
     # in the JMAP index first.
     inbox_id = await live_jmap.get_mailbox_id("inbox")
     received = None
-    for _ in range(10):
+    for _ in range(30):
         emails = await live_jmap.search_emails(
             subject=subject, mailbox_id=inbox_id, limit=5,
         )
@@ -114,7 +114,7 @@ async def self_sent_email(live_jmap, live_config):
                 f"Teardown failed to trash sent copy {sent_id}: {exc}",
                 stacklevel=1,
             )
-        raise RuntimeError(f"Self-sent email {subject!r} did not arrive within 10s")
+        raise RuntimeError(f"Self-sent email {subject!r} did not arrive within 30s")
 
     yield received
 
