@@ -784,6 +784,36 @@ class JMAPClient:
         trash_id = await self.get_mailbox_id("trash")
         await self.move_emails(email_ids, trash_id)
 
+    async def test_cleanup(
+        self,
+        prefix: str = "[courier-e2e",
+        dry_run: bool = False,
+        limit: int = 500,
+    ) -> dict[str, int]:
+        """Sweep E2E test artifacts matching a subject prefix to Trash.
+
+        Finds stray ``[courier-e2e*]`` messages left behind by E2E fixture
+        teardowns that timed out or crashed pre-yield, and moves them to
+        Trash. Messages already in Trash are skipped. Safe to run anytime —
+        the fixture's happy-path cleanup and this sweeper are idempotent.
+
+        Returns ``{"found": N, "to_trash": M, "trashed": M}`` (``trashed``
+        is 0 when ``dry_run=True``).
+        """
+        trash_id = await self.get_mailbox_id("trash")
+        emails = await self.search_emails(subject=prefix, limit=limit)
+        to_trash = [e.id for e in emails if trash_id not in e.mailbox_ids]
+        result: dict[str, int] = {
+            "found": len(emails),
+            "to_trash": len(to_trash),
+            "trashed": 0,
+        }
+        if not to_trash or dry_run:
+            return result
+        await self.trash(to_trash)
+        result["trashed"] = len(to_trash)
+        return result
+
     async def create_draft(
         self,
         to: list[dict[str, str]],

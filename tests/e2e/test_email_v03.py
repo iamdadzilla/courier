@@ -74,3 +74,69 @@ async def test_reply_creates_draft_with_threading(live_jmap, self_sent_email):
         assert draft.in_reply_to == self_sent_email.message_id[0]
     # Cleanup
     await live_jmap.trash([result["id"]])
+
+
+@pytest.mark.asyncio
+async def test_cleanup_sweeps_orphans_but_skips_trashed(live_jmap, live_config):
+    """Simulate an orphan from a crashed E2E run; sweep; verify it's trashed.
+
+    Uses a distinct prefix so the sweep doesn't touch the running suite's
+    own self_sent_email fixtures in other tests.
+    """
+    import asyncio
+    import uuid
+
+    prefix = "[courier-e2e-cleanup-test]"
+    marker = uuid.uuid4().hex
+    subject = f"{prefix} {marker}"
+    account = live_config.get_account()
+
+    # Create an orphan (no teardown — simulating a crashed fixture)
+    sent_id = await live_jmap.send_email(
+        to=[{"name": "Self", "email": account.username}],
+        subject=subject,
+        body="orphan body\n",
+    )
+
+    # Wait for delivery to Inbox
+    inbox_id = await live_jmap.get_mailbox_id("inbox")
+    received = None
+    for _ in range(30):
+        hits = await live_jmap.search_emails(
+            subject=subject, mailbox_id=inbox_id, limit=1,
+        )
+        if hits:
+            received = hits[0]
+            break
+        await asyncio.sleep(1)
+    assert received is not None, f"Orphan setup failed — {subject!r} didn't arrive"
+
+    # Dry run first — should report counts without moving anything
+    dry = await live_jmap.test_cleanup(prefix=prefix, dry_run=True)
+    assert dry["to_trash"] >= 2  # at least the Inbox + Sent copies
+    assert dry["trashed"] == 0
+    # Still in Inbox after dry run
+    still_there = await live_jmap.get_email(received.id)
+    assert inbox_id in still_there.mailbox_ids
+
+    # Real sweep
+    result = await live_jmap.test_cleanup(prefix=prefix)
+    assert result["trashed"] >= 2
+
+    # Verify trashed
+    trash_id = await live_jmap.get_mailbox_id("trash")
+    refreshed = await live_jmap.get_email(received.id)
+    assert trash_id in refreshed.mailbox_ids
+    assert inbox_id not in refreshed.mailbox_ids
+
+    # Second sweep should find already-trashed matches but skip them
+    second = await live_jmap.test_cleanup(prefix=prefix)
+    assert second["to_trash"] == 0, (
+        "Second sweep should skip already-trashed messages"
+    )
+
+    # Sent copy cleanup (belt-and-braces; the sweep already handled it if in Sent)
+    try:
+        await live_jmap.trash([sent_id])
+    except Exception:
+        pass

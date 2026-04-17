@@ -481,6 +481,24 @@ async def cmd_reply(args):
         print(f"Reply {result['status']}: {result['id']}")
 
 
+async def cmd_test_cleanup(args):
+    """Sweep stray E2E test artifacts (default prefix: '[courier-e2e') to Trash."""
+    config = CourierConfig.load()
+    account = config.get_account()
+    async with JMAPClient(account) as jmap:
+        result = await jmap.test_cleanup(prefix=args.prefix, dry_run=args.dry_run)
+    if args.dry_run:
+        print(
+            f"Would trash {result['to_trash']} of {result['found']} matching messages "
+            f"(subject prefix {args.prefix!r}). Re-run without --dry-run to apply."
+        )
+    else:
+        print(
+            f"Trashed {result['trashed']} of {result['found']} matching messages "
+            f"(subject prefix {args.prefix!r})."
+        )
+
+
 def main():
     parser = argparse.ArgumentParser(
         prog="courier",
@@ -559,6 +577,22 @@ def main():
     p.add_argument("--include-quote", action="store_true", help="Prepend quoted original")
     p.add_argument("--stdin", action="store_true", help="Read body from stdin")
 
+    # test-cleanup
+    p = sub.add_parser(
+        "test-cleanup",
+        help="Sweep stray E2E test artifacts ([courier-e2e*]) to Trash",
+    )
+    p.add_argument(
+        "--prefix",
+        default="[courier-e2e",
+        help="Subject prefix to match (default: '[courier-e2e')",
+    )
+    p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Report counts without trashing",
+    )
+
     # status
     sub.add_parser("status", help="Connection status")
 
@@ -583,6 +617,7 @@ def main():
         "move": cmd_move,
         "label": cmd_label,
         "reply": cmd_reply,
+        "test-cleanup": cmd_test_cleanup,
         "status": cmd_status,
     }
 
