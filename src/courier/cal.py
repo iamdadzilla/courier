@@ -109,6 +109,40 @@ class CalDAVClient:
         # Discover calendars via raw PROPFIND (bypasses broken principal discovery)
         self._calendars = self._discover_calendars(url)
 
+    def create_calendar(self, name: str) -> None:
+        """Create a calendar collection on the principal.
+
+        Idempotent at caller's level — raises if the name already exists.
+        """
+        self._ensure_connected()
+        # Build a new calendar URL under the home
+        home_url = self.account.caldav_url or (
+            f"https://caldav.fastmail.com/dav/calendars/user/{self.account.username}/"
+        )
+        # Use a slug derived from name (lowercase, no spaces)
+        slug = name.lower().replace(" ", "-")
+        cal_url = f"{home_url.rstrip('/')}/{slug}/"
+        # MKCALENDAR request
+        body = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<c:mkcalendar xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">'
+            '<d:set><d:prop>'
+            f'<d:displayname>{name}</d:displayname>'
+            '</d:prop></d:set>'
+            '</c:mkcalendar>'
+        )
+        response = self._client.request(
+            cal_url, method="MKCALENDAR", body=body,
+            headers={"Content-Type": "application/xml"},
+        )
+        if response.status >= 400 and response.status != 201:
+            raise RuntimeError(
+                f"MKCALENDAR failed (status {response.status}) — "
+                f"does {name!r} already exist?"
+            )
+        # Refresh cache
+        self._calendars = self._discover_calendars(home_url)
+
     def _discover_calendars(self, home_url: str) -> list:
         """PROPFIND the calendar-home-set and build Calendar objects.
 

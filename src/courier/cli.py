@@ -95,6 +95,59 @@ async def cmd_setup(args):
     print("Ready. Try: courier inbox")
 
 
+async def cmd_test_setup(args):
+    """Create the E2E test sandbox: Courier/Tests mailbox + Courier Tests calendar."""
+    from .cal import CalDAVClient
+
+    config = CourierConfig.load()
+    account = config.get_account()
+
+    # Mailbox sandbox
+    async with JMAPClient(account) as jmap:
+        mailboxes = await jmap.get_mailboxes()
+
+        # Ensure parent "Courier"
+        courier_parent = next(
+            (mb for mb in mailboxes if mb.get("name") == "Courier" and not mb.get("parentId")),
+            None,
+        )
+        if courier_parent:
+            print(f"Parent mailbox 'Courier' exists (id={courier_parent['id']})")
+            parent_id = courier_parent["id"]
+        else:
+            parent_id = await jmap.create_mailbox("Courier")
+            print(f"Created parent mailbox 'Courier' (id={parent_id})")
+
+        # Ensure child "Tests"
+        tests_mb = next(
+            (
+                mb for mb in mailboxes
+                if mb.get("name") == "Tests" and mb.get("parentId") == parent_id
+            ),
+            None,
+        )
+        if tests_mb:
+            print(f"Test mailbox 'Courier/Tests' exists (id={tests_mb['id']})")
+        else:
+            tid = await jmap.create_mailbox("Tests", parent_id=parent_id)
+            print(f"Created 'Courier/Tests' mailbox (id={tid})")
+
+    # Calendar sandbox
+    cal = CalDAVClient(account)
+    cal.connect()
+    existing = [c for c in cal.list_calendars() if "tests" in (c.get("name", "") or "").lower()]
+    if any(c.get("name") == "Courier Tests" for c in existing):
+        print("Calendar 'Courier Tests' exists.")
+    else:
+        try:
+            cal.create_calendar("Courier Tests")
+            print("Created calendar 'Courier Tests'.")
+        except RuntimeError as e:
+            print(f"Calendar create failed: {e}")
+
+    print("\nSandbox ready. Run tests with: COURIER_LIVE_TESTS=1 pytest tests/e2e/")
+
+
 async def cmd_inbox(args):
     """Show triaged inbox."""
     config = CourierConfig.load()
@@ -381,6 +434,8 @@ def main():
     # setup
     sub.add_parser("setup", help="Configure Fastmail account")
 
+    sub.add_parser("test-setup", help="Create E2E test sandbox (Courier/Tests + Courier Tests)")
+
     # inbox
     p = sub.add_parser("inbox", help="Show triaged inbox")
     p.add_argument("-n", "--limit", type=int, default=50)
@@ -435,6 +490,7 @@ def main():
 
     cmd_map = {
         "setup": cmd_setup,
+        "test-setup": cmd_test_setup,
         "inbox": cmd_inbox,
         "new": cmd_new,
         "search": cmd_search,

@@ -294,6 +294,32 @@ class JMAPClient:
                 return mb["id"]
         raise ValueError(f"No mailbox with role '{role}'")
 
+    async def create_mailbox(
+        self, name: str, parent_id: str | None = None
+    ) -> str:
+        """Create a mailbox. Returns the new mailbox ID.
+
+        Idempotent at the caller's level: check existence before calling.
+        """
+        create_obj: dict[str, Any] = {"name": name}
+        if parent_id:
+            create_obj["parentId"] = parent_id
+        responses = await self._call([
+            [
+                "Mailbox/set",
+                {
+                    "accountId": self.session.account_id,
+                    "create": {"new": create_obj},
+                },
+                "0",
+            ],
+        ])
+        created = responses[0][1].get("created", {})
+        if "new" not in created:
+            not_created = responses[0][1].get("notCreated", {})
+            raise RuntimeError(f"Mailbox create failed: {not_created}")
+        return created["new"]["id"]
+
     async def list_emails(
         self,
         mailbox_id: str | None = None,
