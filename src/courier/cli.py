@@ -135,8 +135,8 @@ async def cmd_test_setup(args):
     # Calendar sandbox
     cal = CalDAVClient(account)
     cal.connect()
-    existing = [c for c in cal.list_calendars() if "tests" in (c.get("name", "") or "").lower()]
-    if any(c.get("name") == "Courier Tests" for c in existing):
+    cal_exit_code = 0
+    if any(c.get("name") == "Courier Tests" for c in cal.list_calendars()):
         print("Calendar 'Courier Tests' exists.")
     else:
         try:
@@ -144,6 +144,12 @@ async def cmd_test_setup(args):
             print("Created calendar 'Courier Tests'.")
         except RuntimeError as e:
             print(f"Calendar create failed: {e}")
+            cal_exit_code = 1
+
+    if cal_exit_code:
+        print("\nSandbox INCOMPLETE — calendar step failed. Fix before running tests.")
+        import sys
+        sys.exit(cal_exit_code)
 
     print("\nSandbox ready. Run tests with: COURIER_LIVE_TESTS=1 pytest tests/e2e/")
 

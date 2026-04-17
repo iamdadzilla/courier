@@ -112,6 +112,10 @@ class CalDAVClient:
     def create_calendar(self, name: str) -> None:
         """Create a calendar collection on the principal.
 
+        `name` becomes the displayname; the URL slug is derived via
+        ``name.lower().replace(" ", "-")``, so name must be a plain ASCII
+        string without slashes or punctuation (e.g. "Courier Tests").
+
         Idempotent at caller's level — raises if the name already exists.
         """
         self._ensure_connected()

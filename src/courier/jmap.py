@@ -317,7 +317,10 @@ class JMAPClient:
         created = responses[0][1].get("created", {})
         if "new" not in created:
             not_created = responses[0][1].get("notCreated", {})
-            raise RuntimeError(f"Mailbox create failed: {not_created}")
+            err = not_created.get("new", not_created)
+            err_type = err.get("type", "unknown") if isinstance(err, dict) else "unknown"
+            err_desc = err.get("description", err) if isinstance(err, dict) else err
+            raise RuntimeError(f"Mailbox create failed ({err_type}): {err_desc}")
         return created["new"]["id"]
 
     async def list_emails(
