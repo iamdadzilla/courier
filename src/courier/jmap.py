@@ -626,6 +626,22 @@ class JMAPClient:
             ],
         ])
 
+    async def move_emails_by_name(
+        self, email_ids: list[str], target: str
+    ) -> dict[str, str]:
+        """Move emails to a mailbox identified by ID, path, or name.
+
+        Returns {'mailbox_id': <resolved id>, 'mailbox_name': <name>}.
+        """
+        mailboxes = await self.get_mailboxes()
+        target_id = self._resolve_mailbox(target, mailboxes)
+        await self.move_emails(email_ids, target_id)
+        name = next(
+            (mb.get("name", "") for mb in mailboxes if mb["id"] == target_id),
+            "",
+        )
+        return {"mailbox_id": target_id, "mailbox_name": name}
+
     async def set_keywords(
         self, email_ids: list[str], keywords: dict[str, bool]
     ) -> None:

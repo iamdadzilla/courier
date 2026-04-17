@@ -302,6 +302,22 @@ TOOLS = [
         ),
         inputSchema={"type": "object", "properties": {}},
     ),
+    Tool(
+        name="email_move",
+        description=(
+            "Move emails to a target mailbox/folder. Replaces mailbox memberships "
+            "(standard 'move' semantics). Target accepts mailbox ID, name ('Guardian'), "
+            "or path ('Clients/Guardian')."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "email_ids": {"type": "array", "items": {"type": "string"}},
+                "to": {"type": "string", "description": "Mailbox ID, name, or path"},
+            },
+            "required": ["email_ids", "to"],
+        },
+    ),
     # Meta
     Tool(
         name="courier_status",
@@ -518,6 +534,12 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
         elif name == "email_mailboxes":
             jmap = await _get_jmap()
             return _text(await jmap.list_mailboxes_enriched())
+
+        elif name == "email_move":
+            jmap = await _get_jmap()
+            ids = _ensure_list(arguments["email_ids"])
+            result = await jmap.move_emails_by_name(ids, arguments["to"])
+            return _text({"moved": len(ids), **result})
 
         # ── Meta tools ───────────────────────────────────────────
         elif name == "courier_status":

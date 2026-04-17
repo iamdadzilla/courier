@@ -440,6 +440,15 @@ async def cmd_mailboxes(args):
             print(f"  {mb['path']:40}  {mb['id']}{role}")
 
 
+async def cmd_move(args):
+    """Move email(s) to a folder."""
+    config = CourierConfig.load()
+    account = config.get_account()
+    async with JMAPClient(account) as jmap:
+        result = await jmap.move_emails_by_name([args.email_id], args.folder)
+        print(f"Moved {args.email_id} → {result['mailbox_name']} ({result['mailbox_id']})")
+
+
 def main():
     parser = argparse.ArgumentParser(
         prog="courier",
@@ -499,6 +508,11 @@ def main():
     # mailboxes
     sub.add_parser("mailboxes", help="List folders/labels")
 
+    # move
+    p = sub.add_parser("move", help="Move email to folder")
+    p.add_argument("email_id")
+    p.add_argument("folder", help="Mailbox ID, name, or path (e.g. 'Clients/Guardian')")
+
     # status
     sub.add_parser("status", help="Connection status")
 
@@ -520,6 +534,7 @@ def main():
         "attachments": cmd_attachments,
         "download": cmd_download,
         "mailboxes": cmd_mailboxes,
+        "move": cmd_move,
         "status": cmd_status,
     }
 

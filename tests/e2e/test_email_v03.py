@@ -16,3 +16,15 @@ async def test_mailboxes_includes_inbox_and_sandbox(live_jmap):
     paths = {b["path"] for b in boxes}
     assert "Courier" in paths, "Run `courier test-setup` first"
     assert "Courier/Tests" in paths
+
+
+@pytest.mark.asyncio
+async def test_move_to_sandbox_by_path(live_jmap, self_sent_email, sandbox_mailbox_id):
+    result = await live_jmap.move_emails_by_name(
+        [self_sent_email.id], "Courier/Tests"
+    )
+    assert result["mailbox_id"] == sandbox_mailbox_id
+    refreshed = await live_jmap.get_email(self_sent_email.id)
+    inbox_id = await live_jmap.get_mailbox_id("inbox")
+    assert sandbox_mailbox_id in refreshed.mailbox_ids
+    assert inbox_id not in refreshed.mailbox_ids
