@@ -27,6 +27,28 @@ class JMAPSession:
 
 
 @dataclass
+class Attachment:
+    """A single attachment on an email (inline or regular)."""
+
+    blob_id: str
+    name: str
+    type: str  # MIME type
+    size: int
+    part_id: str = ""
+    disposition: str = "attachment"  # "attachment" or "inline"
+    cid: str | None = None  # Content-ID for inline images
+
+    def summary_dict(self) -> dict[str, Any]:
+        return {
+            "blob_id": self.blob_id,
+            "name": self.name,
+            "type": self.type,
+            "size": self.size,
+            "disposition": self.disposition,
+        }
+
+
+@dataclass
 class Email:
     """Context-window-optimized email representation.
 
@@ -51,6 +73,7 @@ class Email:
     in_reply_to: str | None = None
     references: list[str] = field(default_factory=list)
     size: int = 0
+    attachments: list[Attachment] = field(default_factory=list)
 
     def summary(self, max_body: int = 500) -> dict[str, Any]:
         """Token-efficient representation for context windows."""
@@ -66,6 +89,7 @@ class Email:
             "unread": self.is_unread,
             "flagged": self.is_flagged,
             "has_attachment": self.has_attachment,
+            "attachments": [a.summary_dict() for a in self.attachments],
         }
 
 
@@ -74,8 +98,9 @@ class JMAPClient:
 
     MAIL_PROPERTIES = [
         "id", "threadId", "mailboxIds", "from", "to", "cc", "subject",
-        "receivedAt", "preview", "textBody", "bodyStructure", "bodyValues",
-        "keywords", "hasAttachment", "inReplyTo", "references", "size",
+        "receivedAt", "preview", "textBody", "htmlBody", "bodyStructure",
+        "bodyValues", "keywords", "hasAttachment", "inReplyTo", "references",
+        "size",
     ]
 
     def __init__(self, account: AccountConfig):
@@ -144,6 +169,67 @@ class JMAPClient:
                 return True
         return False
 
+    @staticmethod
+    def _extract_attachments(
+        structure: dict[str, Any] | None,
+        text_body_part_ids: set[str] | None = None,
+    ) -> list[Attachment]:
+        """Walk bodyStructure and collect attachment parts.
+
+        A part is an attachment if it has a blobId AND either:
+          - disposition=="attachment", OR
+          - disposition=="inline" AND has a filename (inline images with names), OR
+          - it's a leaf with blobId that isn't part of textBody/htmlBody
+        """
+        text_ids = text_body_part_ids or set()
+        found: list[Attachment] = []
+
+        def walk(p: dict[str, Any]) -> None:
+            if not p:
+                return
+            sub_parts = p.get("subParts") or []
+            if sub_parts:
+                for sp in sub_parts:
+                    walk(sp)
+                return
+            # Leaf part
+            blob_id = p.get("blobId")
+            if not blob_id:
+                return
+            part_id = p.get("partId", "")
+            # Skip the email body itself
+            if part_id and part_id in text_ids:
+                return
+            disposition = (p.get("disposition") or "").lower()
+            name = p.get("name") or ""
+            # JMAP uses type+subtype or "type" field; normalize
+            mime_type = p.get("type", "")
+            if p.get("subtype"):
+                mime_type = f"{mime_type}/{p['subtype']}"
+            # Any leaf part with a blobId that isn't part of the body is an
+            # attachment (inline image without a partId, .ics calendar invite,
+            # signed application/pkcs7, etc.). Skip only plain-text/html leafs
+            # with no name — those are stray body representations.
+            mt_lower = mime_type.lower()
+            is_stray_body = (
+                mt_lower in ("text/plain", "text/html") and not name
+                and disposition != "attachment"
+            )
+            if is_stray_body:
+                return
+            found.append(Attachment(
+                blob_id=blob_id,
+                name=name or f"part-{part_id}",
+                type=mime_type or "application/octet-stream",
+                size=int(p.get("size", 0)),
+                part_id=part_id,
+                disposition=disposition or "attachment",
+                cid=p.get("cid"),
+            ))
+
+        walk(structure or {})
+        return found
+
     def _parse_email(self, raw: dict[str, Any]) -> Email:
         """Parse JMAP Email object into our optimized representation."""
         from_addr = raw.get("from", [{}])
@@ -160,7 +246,14 @@ class JMAPClient:
         keywords = raw.get("keywords", {})
 
         # Detect calendar invite via MIME structure
-        has_calendar = self._has_calendar_part(raw.get("bodyStructure"))
+        structure = raw.get("bodyStructure")
+        has_calendar = self._has_calendar_part(structure)
+
+        # Extract attachments, excluding the body parts themselves
+        text_body_part_ids = {p.get("partId", "") for p in raw.get("textBody", []) or []}
+        html_body_part_ids = {p.get("partId", "") for p in raw.get("htmlBody", []) or []}
+        body_part_ids = text_body_part_ids | html_body_part_ids
+        attachments = self._extract_attachments(structure, body_part_ids)
 
         return Email(
             id=raw["id"],
@@ -181,6 +274,7 @@ class JMAPClient:
             in_reply_to=raw.get("inReplyTo"),
             references=raw.get("references", []) or [],
             size=raw.get("size", 0),
+            attachments=attachments,
         )
 
     # ── Query operations ─────────────────────────────────────────────
@@ -445,8 +539,14 @@ class JMAPClient:
         in_reply_to: str | None = None,
         references: list[str] | None = None,
         from_addr: dict[str, str] | None = None,
+        attachments: list[dict[str, Any]] | None = None,
     ) -> str:
-        """Create a draft email. Returns the draft email ID."""
+        """Create a draft email. Returns the draft email ID.
+
+        attachments: list of {blobId, type, name, size?} dicts. Blobs must be
+        uploaded first via upload_blob(). For convenience use send_email() with
+        file paths.
+        """
         drafts_id = await self.get_mailbox_id("drafts")
 
         email_obj: dict[str, Any] = {
@@ -465,6 +565,18 @@ class JMAPClient:
             email_obj["inReplyTo"] = in_reply_to
         if references:
             email_obj["references"] = references
+        if attachments:
+            # JMAP EmailBodyPart entries — must include disposition and blobId
+            email_obj["attachments"] = [
+                {
+                    "blobId": a["blobId"],
+                    "type": a.get("type", "application/octet-stream"),
+                    "name": a.get("name", ""),
+                    "disposition": a.get("disposition", "attachment"),
+                    **({"size": a["size"]} if "size" in a else {}),
+                }
+                for a in attachments
+            ]
 
         responses = await self._call([
             [
@@ -488,12 +600,38 @@ class JMAPClient:
         in_reply_to: str | None = None,
         references: list[str] | None = None,
         identity_id: str | None = None,
+        attachment_paths: list[str] | None = None,
+        attachments: list[dict[str, Any]] | None = None,
     ) -> str:
-        """Create and send an email. Returns the sent email ID."""
+        """Create and send an email. Returns the sent email ID.
+
+        attachment_paths: list of local file paths — uploaded and attached.
+        attachments: list of pre-uploaded blob dicts (bypasses upload).
+        """
+        import mimetypes
+        import os
+
+        resolved_attachments: list[dict[str, Any]] = list(attachments or [])
+        if attachment_paths:
+            for path in attachment_paths:
+                with open(path, "rb") as f:
+                    data = f.read()
+                ctype, _ = mimetypes.guess_type(path)
+                ctype = ctype or "application/octet-stream"
+                upload = await self.upload_blob(data, content_type=ctype)
+                resolved_attachments.append({
+                    "blobId": upload["blobId"],
+                    "type": upload.get("type", ctype),
+                    "name": os.path.basename(path),
+                    "size": upload.get("size", len(data)),
+                    "disposition": "attachment",
+                })
+
         # Create the email in drafts first
         draft_id = await self.create_draft(
             to=to, subject=subject, body=body,
             cc=cc, in_reply_to=in_reply_to, references=references,
+            attachments=resolved_attachments or None,
         )
 
         # Get identity for sending
@@ -517,6 +655,43 @@ class JMAPClient:
             ],
         ])
         return draft_id
+
+    # ── Blob (attachment) operations ────────────────────────────────
+
+    async def download_blob(self, blob_id: str, content_type: str = "application/octet-stream", name: str = "") -> bytes:
+        """Download raw bytes for a blob (attachment).
+
+        Uses the JMAP downloadUrl template — substitutes {accountId}, {blobId},
+        {type}, and {name} per RFC 8620 §6.2.
+        """
+        if not self.session:
+            await self.connect()
+        url = self.session.download_url
+        url = (
+            url.replace("{accountId}", self.session.account_id)
+            .replace("{blobId}", blob_id)
+            .replace("{type}", content_type)
+            .replace("{name}", name or blob_id)
+        )
+        resp = await self._client.get(url)
+        resp.raise_for_status()
+        return resp.content
+
+    async def upload_blob(self, data: bytes, content_type: str = "application/octet-stream") -> dict[str, Any]:
+        """Upload raw bytes as a blob. Returns the JMAP upload response with blobId, type, size.
+
+        Uses the JMAP uploadUrl template — substitutes {accountId}.
+        """
+        if not self.session:
+            await self.connect()
+        url = self.session.upload_url.replace("{accountId}", self.session.account_id)
+        resp = await self._client.post(
+            url,
+            content=data,
+            headers={"Content-Type": content_type},
+        )
+        resp.raise_for_status()
+        return resp.json()
 
     async def _get_default_identity(self) -> str:
         """Get the default sending identity."""

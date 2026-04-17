@@ -191,8 +191,61 @@ async def cmd_read(args):
             print(f"CC: {', '.join(email.cc)}")
         print(f"Subject: {email.subject}")
         print(f"Date: {email.date}")
+        if email.attachments:
+            print(f"Attachments ({len(email.attachments)}):")
+            for a in email.attachments:
+                print(f"  • {a.name}  ({a.type}, {a.size} bytes)  blob:{a.blob_id}")
         print(f"{'─' * 60}")
         print(email.body_text)
+
+
+async def cmd_attachments(args):
+    """List attachments on an email."""
+    config = CourierConfig.load()
+    account = config.get_account()
+    async with JMAPClient(account) as jmap:
+        email = await jmap.get_email(args.email_id)
+        if not email.attachments:
+            print("No attachments.")
+            return
+        print(f"{len(email.attachments)} attachment(s) on {args.email_id}:")
+        for a in email.attachments:
+            print(f"  • {a.name}  ({a.type}, {a.size} bytes)")
+            print(f"    blob_id: {a.blob_id}")
+
+
+async def cmd_download(args):
+    """Download an attachment to a local path."""
+    import os
+    config = CourierConfig.load()
+    account = config.get_account()
+    async with JMAPClient(account) as jmap:
+        email = await jmap.get_email(args.email_id)
+        if not email.attachments:
+            print("No attachments on that email.")
+            return
+        # Resolve which attachment
+        att = None
+        if args.blob:
+            att = next((a for a in email.attachments if a.blob_id == args.blob), None)
+        elif args.name:
+            att = next((a for a in email.attachments if a.name == args.name), None)
+        elif len(email.attachments) == 1:
+            att = email.attachments[0]
+        if not att:
+            print("Multiple attachments — specify --blob or --name:")
+            for a in email.attachments:
+                print(f"  • {a.name}  (blob:{a.blob_id})")
+            return
+        # Resolve destination
+        dest = os.path.expanduser(args.dest)
+        if os.path.isdir(dest):
+            dest = os.path.join(dest, att.name)
+        os.makedirs(os.path.dirname(dest) or ".", exist_ok=True)
+        data = await jmap.download_blob(att.blob_id, content_type=att.type, name=att.name)
+        with open(dest, "wb") as f:
+            f.write(data)
+        print(f"Saved {len(data)} bytes → {dest}")
 
 
 async def cmd_today(args):
@@ -361,6 +414,17 @@ def main():
     p.add_argument("--start-hour", type=int, default=9)
     p.add_argument("--end-hour", type=int, default=17)
 
+    # attachments
+    p = sub.add_parser("attachments", help="List attachments on an email")
+    p.add_argument("email_id")
+
+    # download
+    p = sub.add_parser("download", help="Download an attachment to a local path")
+    p.add_argument("email_id")
+    p.add_argument("dest", help="Destination path (dir → use attachment name; file → use path)")
+    p.add_argument("--blob", help="Specific blob ID (default: prompt if >1 attachment)")
+    p.add_argument("--name", help="Match by filename instead of blob ID")
+
     # status
     sub.add_parser("status", help="Connection status")
 
@@ -378,6 +442,8 @@ def main():
         "today": cmd_today,
         "week": cmd_week,
         "free": cmd_free,
+        "attachments": cmd_attachments,
+        "download": cmd_download,
         "status": cmd_status,
     }
 

@@ -200,7 +200,7 @@ TOOLS = [
     ),
     Tool(
         name="email_send",
-        description="Send an email immediately.",
+        description="Send an email immediately. Optionally attach files by local path.",
         inputSchema={
             "type": "object",
             "properties": {
@@ -208,8 +208,37 @@ TOOLS = [
                 "subject": {"type": "string"},
                 "body": {"type": "string"},
                 "cc": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}, "email": {"type": "string"}}}},
+                "attachment_paths": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Local file paths to attach. Each is uploaded then attached.",
+                },
             },
             "required": ["to", "subject", "body"],
+        },
+    ),
+    Tool(
+        name="email_attachments",
+        description="List attachments on a specific email (names, types, sizes, blob IDs).",
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "email_id": {"type": "string"},
+            },
+            "required": ["email_id"],
+        },
+    ),
+    Tool(
+        name="email_attachment_save",
+        description="Download an attachment blob and save to a local path.",
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "email_id": {"type": "string", "description": "Email containing the attachment"},
+                "blob_id": {"type": "string", "description": "Attachment blob ID (from email_attachments)"},
+                "dest_path": {"type": "string", "description": "Local path to write the file"},
+            },
+            "required": ["email_id", "blob_id", "dest_path"],
         },
     ),
     # Calendar
@@ -393,8 +422,34 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
                 subject=arguments["subject"],
                 body=arguments["body"],
                 cc=arguments.get("cc"),
+                attachment_paths=arguments.get("attachment_paths"),
             )
             return _text({"email_id": email_id, "status": "sent"})
+
+        elif name == "email_attachments":
+            jmap = await _get_jmap()
+            email = await jmap.get_email(arguments["email_id"])
+            return _text([a.summary_dict() for a in email.attachments])
+
+        elif name == "email_attachment_save":
+            import os
+            jmap = await _get_jmap()
+            email = await jmap.get_email(arguments["email_id"])
+            # Find the attachment to get its metadata
+            att = next((a for a in email.attachments if a.blob_id == arguments["blob_id"]), None)
+            if not att:
+                return _text({"error": f"blob_id {arguments['blob_id']} not found on email"})
+            data = await jmap.download_blob(att.blob_id, content_type=att.type, name=att.name)
+            dest = os.path.expanduser(arguments["dest_path"])
+            os.makedirs(os.path.dirname(dest) or ".", exist_ok=True)
+            with open(dest, "wb") as f:
+                f.write(data)
+            return _text({
+                "saved": dest,
+                "name": att.name,
+                "type": att.type,
+                "bytes": len(data),
+            })
 
         # ── Calendar tools ───────────────────────────────────────
         elif name == "calendar_today":

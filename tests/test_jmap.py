@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from courier.jmap import Email, JMAPClient
+from courier.jmap import Attachment, Email, JMAPClient
 from tests.conftest import make_email
 
 
@@ -146,7 +146,7 @@ class TestEmailSummary:
 
     def test_summary_keys(self):
         s = make_email().summary()
-        expected = {"id", "thread_id", "from", "to", "subject", "date", "body", "unread", "flagged", "has_attachment"}
+        expected = {"id", "thread_id", "from", "to", "subject", "date", "body", "unread", "flagged", "has_attachment", "attachments"}
         assert set(s.keys()) == expected
 
 
@@ -265,3 +265,128 @@ class TestCalendarInviteDetection:
         }
         email = client._parse_email(raw)
         assert email.has_calendar_invite is False
+
+
+# ── Attachment extraction ────────────────────────────────────────────────────
+
+
+class TestExtractAttachments:
+    """Walk bodyStructure and collect Attachment objects."""
+
+    def test_empty_structure_returns_empty(self):
+        assert JMAPClient._extract_attachments(None) == []
+        assert JMAPClient._extract_attachments({}) == []
+
+    def test_plain_text_no_attachments(self):
+        structure = {"type": "text", "subtype": "plain", "partId": "1", "blobId": "B1"}
+        result = JMAPClient._extract_attachments(structure, {"1"})
+        assert result == []
+
+    def test_pdf_attachment_detected(self):
+        structure = {
+            "type": "multipart",
+            "subtype": "mixed",
+            "subParts": [
+                {"type": "text", "subtype": "plain", "partId": "1", "blobId": "B1"},
+                {
+                    "type": "application", "subtype": "pdf",
+                    "partId": "2", "blobId": "B2",
+                    "name": "doc.pdf", "size": 12345,
+                    "disposition": "attachment",
+                },
+            ],
+        }
+        result = JMAPClient._extract_attachments(structure, {"1"})
+        assert len(result) == 1
+        assert result[0].name == "doc.pdf"
+        assert result[0].type == "application/pdf"
+        assert result[0].blob_id == "B2"
+        assert result[0].size == 12345
+        assert result[0].disposition == "attachment"
+
+    def test_inline_image_with_name_is_attachment(self):
+        structure = {
+            "type": "multipart", "subtype": "related",
+            "subParts": [
+                {"type": "text", "subtype": "html", "partId": "1", "blobId": "BH"},
+                {
+                    "type": "image", "subtype": "png",
+                    "partId": "2", "blobId": "BI",
+                    "name": "logo.png", "size": 500,
+                    "disposition": "inline", "cid": "logo@example.com",
+                },
+            ],
+        }
+        result = JMAPClient._extract_attachments(structure, {"1"})
+        assert len(result) == 1
+        assert result[0].cid == "logo@example.com"
+        assert result[0].disposition == "inline"
+
+    def test_body_parts_excluded(self):
+        """textBody / htmlBody parts must NOT appear as attachments."""
+        structure = {
+            "type": "multipart", "subtype": "alternative",
+            "subParts": [
+                {"type": "text", "subtype": "plain", "partId": "1", "blobId": "B1"},
+                {"type": "text", "subtype": "html", "partId": "2", "blobId": "B2"},
+            ],
+        }
+        result = JMAPClient._extract_attachments(structure, {"1", "2"})
+        assert result == []
+
+    def test_multiple_attachments(self):
+        structure = {
+            "type": "multipart", "subtype": "mixed",
+            "subParts": [
+                {"type": "text", "subtype": "plain", "partId": "1", "blobId": "B1"},
+                {"type": "application", "subtype": "pdf",
+                 "partId": "2", "blobId": "B2", "name": "a.pdf",
+                 "disposition": "attachment", "size": 100},
+                {"type": "image", "subtype": "jpeg",
+                 "partId": "3", "blobId": "B3", "name": "b.jpg",
+                 "disposition": "attachment", "size": 200},
+            ],
+        }
+        result = JMAPClient._extract_attachments(structure, {"1"})
+        assert len(result) == 2
+        assert {a.name for a in result} == {"a.pdf", "b.jpg"}
+
+    def test_calendar_invite_without_name_detected(self):
+        """text/calendar parts in meeting invites often lack filename/disposition."""
+        structure = {
+            "type": "multipart", "subtype": "alternative",
+            "subParts": [
+                {"type": "text", "subtype": "plain", "partId": "1", "blobId": "BT"},
+                {"type": "text", "subtype": "html", "partId": "2", "blobId": "BH"},
+                {"type": "text", "subtype": "calendar", "partId": "3",
+                 "blobId": "BC", "size": 2048},
+            ],
+        }
+        result = JMAPClient._extract_attachments(structure, {"1", "2"})
+        assert len(result) == 1
+        assert result[0].type == "text/calendar"
+
+    def test_leaf_without_blobid_skipped(self):
+        structure = {
+            "type": "multipart", "subtype": "mixed",
+            "subParts": [
+                {"type": "application", "subtype": "pdf", "name": "ghost.pdf"},
+            ],
+        }
+        result = JMAPClient._extract_attachments(structure, set())
+        assert result == []
+
+
+class TestAttachmentSummary:
+    def test_summary_dict_fields(self):
+        a = Attachment(
+            blob_id="B1", name="report.pdf",
+            type="application/pdf", size=2048,
+            part_id="2", disposition="attachment",
+        )
+        d = a.summary_dict()
+        assert d == {
+            "blob_id": "B1", "name": "report.pdf",
+            "type": "application/pdf", "size": 2048,
+            "disposition": "attachment",
+        }
