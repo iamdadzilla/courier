@@ -75,6 +75,8 @@ class Email:
     references: list[str] = field(default_factory=list)
     size: int = 0
     attachments: list[Attachment] = field(default_factory=list)
+    message_id: list[str] = field(default_factory=list)
+    reply_to_addrs: list[str] = field(default_factory=list)
 
     def summary(self, max_body: int = 500) -> dict[str, Any]:
         """Token-efficient representation for context windows."""
@@ -101,7 +103,7 @@ class JMAPClient:
         "id", "threadId", "mailboxIds", "from", "to", "cc", "subject",
         "receivedAt", "preview", "textBody", "htmlBody", "bodyStructure",
         "bodyValues", "keywords", "hasAttachment", "inReplyTo", "references",
-        "size",
+        "size", "messageId", "replyTo",
     ]
 
     def __init__(self, account: AccountConfig):
@@ -276,6 +278,8 @@ class JMAPClient:
             references=raw.get("references", []) or [],
             size=raw.get("size", 0),
             attachments=attachments,
+            message_id=raw.get("messageId") or [],
+            reply_to_addrs=[a.get("email", "") for a in raw.get("replyTo") or []],
         )
 
     # ── Query operations ─────────────────────────────────────────────

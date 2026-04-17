@@ -41,6 +41,8 @@ def make_email(**overrides) -> Email:
         in_reply_to=None,
         references=[],
         size=1500,
+        message_id=[],
+        reply_to_addrs=[],
     )
     defaults.update(overrides)
     return Email(**defaults)

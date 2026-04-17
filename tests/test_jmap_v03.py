@@ -1,5 +1,25 @@
 from __future__ import annotations
 
+from tests.conftest import make_email
+
+# ── Email dataclass new fields (Task 8) ─────────────────────────────
+
+def test_email_has_message_id_field():
+    e = make_email(message_id=["<abc@example.com>"])
+    assert e.message_id == ["<abc@example.com>"]
+
+
+def test_email_has_reply_to_field():
+    e = make_email(reply_to_addrs=["noreply@example.com"])
+    assert e.reply_to_addrs == ["noreply@example.com"]
+
+
+def test_email_defaults_empty_for_new_fields():
+    e = make_email()
+    assert e.message_id == []
+    assert e.reply_to_addrs == []
+
+
 # ── _normalize_utcdate regression tests ────────────────────────────
 
 def test_normalize_utcdate_bare_date():
