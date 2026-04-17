@@ -96,6 +96,20 @@ class Email:
         }
 
 
+def _first_or_str(value: Any) -> str | None:
+    """Normalize a JMAP field that may be a string, a list of strings, or None.
+
+    RFC 8621 Email.inReplyTo is defined as String[], but some clients have
+    historically received/passed it as a single String. This helper returns
+    the first element of a list, the string itself, or None.
+    """
+    if value is None:
+        return None
+    if isinstance(value, list):
+        return value[0] if value else None
+    return value
+
+
 class JMAPClient:
     """Async JMAP client for email operations."""
 
@@ -382,7 +396,7 @@ class JMAPClient:
             is_flagged=keywords.get("$flagged", False),
             has_attachment=raw.get("hasAttachment", False),
             has_calendar_invite=has_calendar,
-            in_reply_to=raw.get("inReplyTo"),
+            in_reply_to=_first_or_str(raw.get("inReplyTo")),
             references=raw.get("references", []) or [],
             size=raw.get("size", 0),
             attachments=attachments,
@@ -802,7 +816,10 @@ class JMAPClient:
         if cc:
             email_obj["cc"] = cc
         if in_reply_to:
-            email_obj["inReplyTo"] = in_reply_to
+            # JMAP Email.inReplyTo is String[] per RFC 8621 §4.1.3.1
+            email_obj["inReplyTo"] = (
+                [in_reply_to] if isinstance(in_reply_to, str) else list(in_reply_to)
+            )
         if references:
             email_obj["references"] = references
         if attachments:
@@ -895,6 +912,45 @@ class JMAPClient:
             ],
         ])
         return draft_id
+
+    async def reply_to(
+        self,
+        email_id: str,
+        body: str,
+        send: bool = False,
+        include_quote: bool = False,
+        cc: list[dict[str, str]] | None = None,
+    ) -> dict[str, str]:
+        """Reply to an email (threaded). Returns {id, status}.
+
+        Pulls the original's Message-ID, References, Reply-To, From, and
+        Subject; builds In-Reply-To and References correctly; composes the
+        reply body; then creates a draft (send=False) or sends (send=True).
+        """
+        original = await self.get_email(email_id)
+        composed = self._build_reply_headers(
+            original, body=body, cc=cc, include_quote=include_quote,
+        )
+        if send:
+            new_id = await self.send_email(
+                to=composed["to"],
+                subject=composed["subject"],
+                body=composed["body"],
+                cc=composed["cc"],
+                in_reply_to=composed["in_reply_to"],
+                references=composed["references"],
+            )
+            return {"id": new_id, "status": "sent"}
+        else:
+            draft_id = await self.create_draft(
+                to=composed["to"],
+                subject=composed["subject"],
+                body=composed["body"],
+                cc=composed["cc"],
+                in_reply_to=composed["in_reply_to"],
+                references=composed["references"],
+            )
+            return {"id": draft_id, "status": "draft"}
 
     # ── Blob (attachment) operations ────────────────────────────────
 

@@ -460,6 +460,27 @@ async def cmd_label(args):
         print(f"{verb} label {args.label} on {args.email_id}")
 
 
+async def cmd_reply(args):
+    config = CourierConfig.load()
+    account = config.get_account()
+
+    body = args.body
+    if not body and not args.stdin:
+        print("Enter reply body, end with Ctrl-D:")
+    if args.stdin or not body:
+        import sys
+        body = sys.stdin.read()
+
+    async with JMAPClient(account) as jmap:
+        result = await jmap.reply_to(
+            email_id=args.email_id,
+            body=body,
+            send=args.send,
+            include_quote=args.include_quote,
+        )
+        print(f"Reply {result['status']}: {result['id']}")
+
+
 def main():
     parser = argparse.ArgumentParser(
         prog="courier",
@@ -530,6 +551,14 @@ def main():
     p.add_argument("label")
     p.add_argument("--remove", action="store_true")
 
+    # reply
+    p = sub.add_parser("reply", help="Reply to an email")
+    p.add_argument("email_id")
+    p.add_argument("body", nargs="?", help="Reply text; if omitted, reads stdin")
+    p.add_argument("--send", action="store_true", help="Send immediately (default: draft)")
+    p.add_argument("--include-quote", action="store_true", help="Prepend quoted original")
+    p.add_argument("--stdin", action="store_true", help="Read body from stdin")
+
     # status
     sub.add_parser("status", help="Connection status")
 
@@ -553,6 +582,7 @@ def main():
         "mailboxes": cmd_mailboxes,
         "move": cmd_move,
         "label": cmd_label,
+        "reply": cmd_reply,
         "status": cmd_status,
     }
 

@@ -335,6 +335,34 @@ TOOLS = [
             "required": ["email_ids", "labels"],
         },
     ),
+    Tool(
+        name="email_reply",
+        description=(
+            "Reply to an email with proper threading (In-Reply-To, References, "
+            "Re: prefix). Creates a draft by default; set send=True to send "
+            "immediately."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "email_id": {"type": "string"},
+                "body": {"type": "string"},
+                "send": {"type": "boolean", "default": False},
+                "include_quote": {"type": "boolean", "default": False},
+                "cc": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "name": {"type": "string"},
+                            "email": {"type": "string"},
+                        },
+                    },
+                },
+            },
+            "required": ["email_id", "body"],
+        },
+    ),
     # Meta
     Tool(
         name="courier_status",
@@ -564,6 +592,16 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
             labels = _ensure_list(arguments["labels"])
             add = arguments.get("add", True)
             return _text(await jmap.set_mailbox_memberships(ids, labels, add=add))
+
+        elif name == "email_reply":
+            jmap = await _get_jmap()
+            return _text(await jmap.reply_to(
+                email_id=arguments["email_id"],
+                body=arguments["body"],
+                send=arguments.get("send", False),
+                include_quote=arguments.get("include_quote", False),
+                cc=arguments.get("cc"),
+            ))
 
         # ── Meta tools ───────────────────────────────────────────
         elif name == "courier_status":

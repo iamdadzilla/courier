@@ -54,3 +54,23 @@ async def test_label_remove(live_jmap, self_sent_email, sandbox_mailbox_id):
     )
     refreshed = await live_jmap.get_email(self_sent_email.id)
     assert sandbox_mailbox_id not in refreshed.mailbox_ids
+
+
+@pytest.mark.asyncio
+async def test_reply_creates_draft_with_threading(live_jmap, self_sent_email):
+    result = await live_jmap.reply_to(
+        email_id=self_sent_email.id,
+        body="automated test reply",
+        send=False,
+    )
+    assert result["status"] == "draft"
+    draft = await live_jmap.get_email(result["id"])
+    # Thread should match the original
+    assert draft.thread_id == self_sent_email.thread_id
+    # Subject should be prefixed
+    assert draft.subject.lower().startswith("re: ")
+    # In-Reply-To should point to original
+    if self_sent_email.message_id:
+        assert draft.in_reply_to == self_sent_email.message_id[0]
+    # Cleanup
+    await live_jmap.trash([result["id"]])
