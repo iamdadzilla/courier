@@ -346,6 +346,23 @@ class JMAPClient:
         ])
         return responses[0][1].get("list", [])
 
+    async def list_mailboxes_enriched(self) -> list[dict[str, Any]]:
+        """Get mailboxes with computed path + summary-shaped output."""
+        mailboxes = await self.get_mailboxes()
+        return [
+            {
+                "id": mb["id"],
+                "name": mb.get("name", ""),
+                "path": self._compute_path(mb["id"], mailboxes),
+                "role": mb.get("role") or "",
+                "parent_id": mb.get("parentId") or "",
+                "total_emails": mb.get("totalEmails", 0),
+                "unread_emails": mb.get("unreadEmails", 0),
+                "sort_order": mb.get("sortOrder", 0),
+            }
+            for mb in mailboxes
+        ]
+
     async def get_mailbox_id(self, role: str = "inbox") -> str:
         """Get mailbox ID by role (inbox, drafts, sent, trash, archive, junk)."""
         mailboxes = await self.get_mailboxes()

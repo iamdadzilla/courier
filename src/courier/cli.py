@@ -430,6 +430,16 @@ async def cmd_status(args):
     state.close()
 
 
+async def cmd_mailboxes(args):
+    """List mailboxes."""
+    config = CourierConfig.load()
+    account = config.get_account()
+    async with JMAPClient(account) as jmap:
+        for mb in await jmap.list_mailboxes_enriched():
+            role = f" [{mb['role']}]" if mb["role"] else ""
+            print(f"  {mb['path']:40}  {mb['id']}{role}")
+
+
 def main():
     parser = argparse.ArgumentParser(
         prog="courier",
@@ -486,6 +496,9 @@ def main():
     p.add_argument("--blob", help="Specific blob ID (default: prompt if >1 attachment)")
     p.add_argument("--name", help="Match by filename instead of blob ID")
 
+    # mailboxes
+    sub.add_parser("mailboxes", help="List folders/labels")
+
     # status
     sub.add_parser("status", help="Connection status")
 
@@ -506,6 +519,7 @@ def main():
         "free": cmd_free,
         "attachments": cmd_attachments,
         "download": cmd_download,
+        "mailboxes": cmd_mailboxes,
         "status": cmd_status,
     }
 

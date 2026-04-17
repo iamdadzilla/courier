@@ -293,6 +293,15 @@ TOOLS = [
             "required": ["summary", "start", "end"],
         },
     ),
+    Tool(
+        name="email_mailboxes",
+        description=(
+            "List all mailboxes (folders/labels) with IDs, names, paths, roles, "
+            "and counts. Use before email_move or email_label to discover "
+            "available targets."
+        ),
+        inputSchema={"type": "object", "properties": {}},
+    ),
     # Meta
     Tool(
         name="courier_status",
@@ -505,6 +514,10 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
                 all_day=is_all_day,
             )
             return _text(event.summary_dict(local_tz=cal.local_tz))
+
+        elif name == "email_mailboxes":
+            jmap = await _get_jmap()
+            return _text(await jmap.list_mailboxes_enriched())
 
         # ── Meta tools ───────────────────────────────────────────
         elif name == "courier_status":
