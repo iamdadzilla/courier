@@ -3,6 +3,44 @@
 All notable changes to Courier are documented here. Format loosely based on
 [Keep a Changelog](https://keepachangelog.com/); versioning follows SemVer.
 
+## [0.3.0] — 2026-04-17
+
+### Added
+- **Folder filing** — `email_mailboxes` lists folders/labels with paths;
+  `email_move(ids, to)` moves to a mailbox by ID, name, or path
+  (`"Clients/Guardian"`); `email_label(ids, labels, add)` adds/removes
+  mailbox memberships without touching other memberships.
+- **Threaded reply** — `email_reply(email_id, body, send, include_quote)`
+  composes a proper reply (In-Reply-To, References, `Re:` prefix,
+  Reply-To-or-From To: resolution); creates a draft by default.
+- **E2E test suite** — `tests/e2e/`, opt-in via `COURIER_LIVE_TESTS=1`,
+  self-cleaning via a `Courier/Tests` mailbox and `Courier Tests`
+  calendar. New `courier test-setup` CLI command creates the sandbox.
+- CLI verbs: `courier mailboxes`, `courier move`, `courier label`,
+  `courier reply`, `courier test-setup`.
+- `Email.message_id` and `Email.reply_to_addrs` — extracted from JMAP.
+
+### Fixed
+- `_normalize_utcdate` silently passed non-UTC offsets through, so
+  `datetime.now(tz=UTC).isoformat()` output returned empty search
+  results with no error. Now validates via `datetime.fromisoformat`
+  and rejects non-UTC offsets with `ValueError`.
+- `create_draft` sent `inReplyTo` as a string, but RFC 8621 §4.1.3.1
+  types it as `String[]`. Fastmail rejected threaded draft creates.
+  Now wrapped in a list; parsing normalizes list-or-string-or-None
+  back to the existing `Email.in_reply_to: str | None` contract.
+- `pyproject.toml` now sets `asyncio_default_test_loop_scope = "session"`
+  so function-scoped tests share the session-scoped fixtures' event loop.
+
+### Changed
+- `__version__` corrected to `0.3.0` (was stale at `0.1.0` through v0.2).
+
+### Migration
+Agents using Courier can now retire Fastmail MCP entirely — all
+previous filing and threaded-reply operations now have Courier
+equivalents. See `docs/superpowers/specs/2026-04-17-courier-v0.3-design.md`
+for the full mapping.
+
 ## [0.2.0] — 2026-04-16
 
 ### Added

@@ -68,6 +68,10 @@ Available tools:
 | `email_mark_read` | Mark read (batch) |
 | `email_draft` | Create draft |
 | `email_send` | Send email |
+| `email_mailboxes` | List folders/labels with IDs, paths, roles |
+| `email_move` | Move emails to a folder (by ID, name, or path) |
+| `email_label` | Add/remove labels without touching other memberships |
+| `email_reply` | Threaded reply (In-Reply-To + References); draft or send |
 | `calendar_today` | Today's events |
 | `calendar_week` | This week's events |
 | `calendar_events` | Events in date range |

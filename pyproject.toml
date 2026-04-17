@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "courier-mcp"
-version = "0.2.0"
+version = "0.3.0"
 description = "AI-native email & calendar client over JMAP and CalDAV"
 readme = "README.md"
 license = "MIT"
