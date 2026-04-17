@@ -12,7 +12,9 @@ Tests self-clean: fixtures create their own ephemera and tear them down.
 """
 from __future__ import annotations
 
+import asyncio
 import os
+import uuid
 
 import pytest
 import pytest_asyncio
@@ -67,3 +69,64 @@ async def sandbox_mailbox_id(live_jmap) -> str:
         f"Sandbox mailbox {SANDBOX_MAILBOX_NAME!r} not found. "
         "Run `courier test-setup` first."
     )
+
+
+@pytest_asyncio.fixture
+async def self_sent_email(live_jmap, live_config):
+    """Send a timestamped test email to self; yield the Email; trash on teardown.
+
+    The email lands in Inbox with an `[courier-e2e]` subject prefix and a
+    uuid body marker, so it can be located unambiguously.
+    """
+    marker = uuid.uuid4().hex
+    subject = f"[courier-e2e] {marker}"
+    account = live_config.get_account()
+    to = [{"name": "Self", "email": account.username}]
+
+    sent_id = await live_jmap.send_email(
+        to=to,
+        subject=subject,
+        body=f"E2E marker: {marker}\n",
+    )
+
+    # Poll inbox for the message by subject (up to ~10 s)
+    received = None
+    for _ in range(10):
+        emails = await live_jmap.search_emails(subject=subject, limit=5)
+        if emails:
+            received = emails[0]
+            break
+        await asyncio.sleep(1)
+    if not received:
+        raise RuntimeError(f"Self-sent email {subject!r} did not arrive within 10s")
+
+    yield received
+
+    # Teardown: trash both sent and received copies
+    try:
+        await live_jmap.trash([received.id, sent_id])
+    except Exception:
+        pass
+
+
+@pytest.fixture(scope="session")
+def live_caldav(live_config):
+    from courier.cal import CalDAVClient
+    account = live_config.get_account()
+    client = CalDAVClient(account)
+    client.connect()
+    return client
+
+
+@pytest.fixture(scope="session")
+def sandbox_calendar(live_caldav):
+    """Return the 'Courier Tests' calendar object or fail if not present.
+
+    Note: CalDAVClient.list_calendars() returns list[dict[str, str]] with
+    'name' and 'url' keys (not caldav.Calendar objects). Tests needing the
+    raw Calendar object should use live_caldav directly.
+    """
+    for cal in live_caldav.list_calendars():
+        if cal.get("name") == "Courier Tests":
+            return cal
+    pytest.fail("Sandbox calendar 'Courier Tests' not found. Run `courier test-setup`.")
