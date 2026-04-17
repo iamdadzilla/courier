@@ -255,6 +255,39 @@ class JMAPClient:
             cur = parent
         return "/".join(reversed(parts))
 
+    @staticmethod
+    def _resolve_mailbox(target: str, mailboxes: list[dict[str, Any]]) -> str:
+        """Resolve a mailbox identifier to its JMAP ID.
+
+        Resolution order:
+          1. Exact ID match
+          2. Full path (e.g. 'Clients/Guardian')
+          3. Unique leaf name (fails if ambiguous)
+
+        Raises ValueError if not found or ambiguous.
+        """
+        by_id = {mb["id"]: mb for mb in mailboxes}
+        # 1. ID
+        if target in by_id:
+            return target
+        # 2. Path
+        if "/" in target:
+            for mb in mailboxes:
+                if JMAPClient._compute_path(mb["id"], mailboxes) == target:
+                    return mb["id"]
+            raise ValueError(f"Mailbox path {target!r} not found")
+        # 3. Leaf name
+        matches = [mb for mb in mailboxes if mb.get("name") == target]
+        if not matches:
+            raise ValueError(f"Mailbox {target!r} not found")
+        if len(matches) > 1:
+            paths = [JMAPClient._compute_path(m["id"], mailboxes) for m in matches]
+            raise ValueError(
+                f"Mailbox name {target!r} is ambiguous — matches: {paths}. "
+                "Use the full path."
+            )
+        return matches[0]["id"]
+
     def _parse_email(self, raw: dict[str, Any]) -> Email:
         """Parse JMAP Email object into our optimized representation."""
         from_addr = raw.get("from", [{}])

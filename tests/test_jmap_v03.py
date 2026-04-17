@@ -127,3 +127,51 @@ def test_compute_path_handles_cycle_safely():
     # Should return *something* without hanging
     result = JMAPClient._compute_path("a", mailboxes)
     assert "A" in result
+
+
+# ── Mailbox name/path resolver (Task 10) ────────────────────────────
+
+def test_resolve_mailbox_by_id():
+    from courier.jmap import JMAPClient
+    mailboxes = [{"id": "abc", "name": "Inbox", "parentId": None}]
+    assert JMAPClient._resolve_mailbox("abc", mailboxes) == "abc"
+
+
+def test_resolve_mailbox_by_path():
+    from courier.jmap import JMAPClient
+    mailboxes = [
+        {"id": "root", "name": "Clients", "parentId": None},
+        {"id": "child", "name": "Guardian", "parentId": "root"},
+    ]
+    assert JMAPClient._resolve_mailbox("Clients/Guardian", mailboxes) == "child"
+
+
+def test_resolve_mailbox_by_unique_leaf_name():
+    from courier.jmap import JMAPClient
+    mailboxes = [
+        {"id": "a", "name": "Guardian", "parentId": "root"},
+        {"id": "root", "name": "Clients", "parentId": None},
+    ]
+    assert JMAPClient._resolve_mailbox("Guardian", mailboxes) == "a"
+
+
+def test_resolve_mailbox_ambiguous_name_raises():
+    import pytest
+
+    from courier.jmap import JMAPClient
+    mailboxes = [
+        {"id": "a", "name": "Archive", "parentId": None},
+        {"id": "b", "name": "Archive", "parentId": "c"},
+        {"id": "c", "name": "Clients", "parentId": None},
+    ]
+    with pytest.raises(ValueError, match="ambiguous"):
+        JMAPClient._resolve_mailbox("Archive", mailboxes)
+
+
+def test_resolve_mailbox_not_found_raises():
+    import pytest
+
+    from courier.jmap import JMAPClient
+    mailboxes = [{"id": "a", "name": "Inbox", "parentId": None}]
+    with pytest.raises(ValueError, match="not found"):
+        JMAPClient._resolve_mailbox("Nonexistent", mailboxes)
