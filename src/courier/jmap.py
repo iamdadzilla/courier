@@ -380,27 +380,32 @@ class JMAPClient:
 
         Rejects non-UTC offsets (e.g. ``-05:00``) with ValueError — the
         caller should convert to UTC explicitly rather than have the
-        normalizer silently shift the instant.
+        normalizer silently shift the instant. Also rejects malformed
+        input (e.g. ``""`` or ``"not-a-date"``) with ValueError rather
+        than silently producing a bogus string.
         """
-        # Bare date shortcut (keeps existing behavior for callers passing "2026-04-11")
-        if "T" not in value:
-            return f"{value}T00:00:00Z"
-
-        # Parse. Handle trailing 'Z' (not accepted by fromisoformat before 3.11).
-        parseable = value[:-1] + "+00:00" if value.endswith("Z") else value
-        dt = datetime.fromisoformat(parseable)
-
-        if dt.tzinfo is None:
-            # Naive → treat as UTC (matches prior behavior of appending 'Z')
-            return dt.replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-        if dt.utcoffset() != timezone.utc.utcoffset(dt):
+        # Let datetime.fromisoformat do all the validation. On 3.11+ it
+        # accepts bare dates, naive datetimes, 'Z', '+00:00', microseconds,
+        # and the space separator. Everything we want — anything it
+        # rejects is malformed and becomes a useful ValueError.
+        try:
+            parsed = datetime.fromisoformat(value)
+        except (TypeError, ValueError) as exc:
             raise ValueError(
-                f"UTCDate must be UTC (got offset {dt.utcoffset()}). "
+                f"Invalid ISO-8601 datetime {value!r}: {exc}"
+            ) from exc
+
+        if parsed.tzinfo is None:
+            # Naive → treat as UTC (matches prior behavior of appending 'Z')
+            return parsed.replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        if parsed.utcoffset() != timezone.utc.utcoffset(parsed):
+            raise ValueError(
+                f"UTCDate must be UTC (got offset {parsed.utcoffset()}). "
                 f"Convert to UTC before passing to JMAP filter."
             )
 
-        return dt.astimezone(timezone.utc).replace(microsecond=0).strftime(
+        return parsed.astimezone(timezone.utc).replace(microsecond=0).strftime(
             "%Y-%m-%dT%H:%M:%SZ"
         )
 

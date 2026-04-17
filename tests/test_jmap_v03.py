@@ -44,3 +44,35 @@ def test_normalize_utcdate_rejects_non_utc_offset():
     import pytest
     with pytest.raises(ValueError, match="must be UTC"):
         JMAPClient._normalize_utcdate("2026-04-17T18:16:23-05:00")
+
+
+def test_normalize_utcdate_strips_microseconds_with_z():
+    """Z suffix + microseconds — common when a caller appends 'Z' manually."""
+    from courier.jmap import JMAPClient
+    assert JMAPClient._normalize_utcdate(
+        "2026-04-17T18:16:23.454444Z"
+    ) == "2026-04-17T18:16:23Z"
+
+
+def test_normalize_utcdate_space_separator():
+    """ISO-8601 allows space as T-separator; fromisoformat accepts it on 3.11+."""
+    from courier.jmap import JMAPClient
+    assert JMAPClient._normalize_utcdate(
+        "2026-04-17 18:16:23"
+    ) == "2026-04-17T18:16:23Z"
+
+
+def test_normalize_utcdate_rejects_empty_string():
+    import pytest
+
+    from courier.jmap import JMAPClient
+    with pytest.raises(ValueError, match="Invalid ISO-8601"):
+        JMAPClient._normalize_utcdate("")
+
+
+def test_normalize_utcdate_rejects_garbage():
+    import pytest
+
+    from courier.jmap import JMAPClient
+    with pytest.raises(ValueError, match="Invalid ISO-8601"):
+        JMAPClient._normalize_utcdate("not-a-date")
