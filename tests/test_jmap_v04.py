@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from courier.jmap import JMAPClient
+from tests.conftest import make_email
 
 # ── _strip_quoted_reply ──────────────────────────────────────────────
 
@@ -74,3 +75,92 @@ class TestStripQuotedReply:
         assert "Paragraph one." in result
         assert "Paragraph two." in result
         assert "quoted" not in result
+
+
+# ── _build_forward_headers ──────────────────────────────────────────
+
+
+class TestBuildForwardHeaders:
+    """Subject prefixing, references chaining, no In-Reply-To."""
+
+    def test_subject_adds_fwd_prefix(self):
+        original = make_email(subject="Weekly sync")
+        headers = JMAPClient._build_forward_headers(
+            original, to=[{"email": "bob@example.com"}]
+        )
+        assert headers["subject"] == "Fwd: Weekly sync"
+
+    def test_subject_skips_duplicate_fwd(self):
+        original = make_email(subject="Fwd: Weekly sync")
+        headers = JMAPClient._build_forward_headers(
+            original, to=[{"email": "bob@example.com"}]
+        )
+        assert headers["subject"] == "Fwd: Weekly sync"
+
+    def test_subject_skips_case_insensitive_fwd(self):
+        original = make_email(subject="fwd: WEEKLY")
+        headers = JMAPClient._build_forward_headers(
+            original, to=[{"email": "bob@example.com"}]
+        )
+        assert headers["subject"] == "fwd: WEEKLY"
+
+    def test_subject_handles_empty(self):
+        original = make_email(subject="")
+        headers = JMAPClient._build_forward_headers(
+            original, to=[{"email": "bob@example.com"}]
+        )
+        assert headers["subject"] == "Fwd: "
+
+    def test_references_chain(self):
+        original = make_email(
+            message_id=["<orig@example.com>"],
+            references=["<a@example.com>", "<b@example.com>"],
+        )
+        headers = JMAPClient._build_forward_headers(
+            original, to=[{"email": "bob@example.com"}]
+        )
+        assert headers["references"] == [
+            "<a@example.com>",
+            "<b@example.com>",
+            "<orig@example.com>",
+        ]
+
+    def test_references_dedupes_message_id(self):
+        original = make_email(
+            message_id=["<orig@example.com>"],
+            references=["<orig@example.com>"],
+        )
+        headers = JMAPClient._build_forward_headers(
+            original, to=[{"email": "bob@example.com"}]
+        )
+        assert headers["references"] == ["<orig@example.com>"]
+
+    def test_no_in_reply_to_key(self):
+        """Forward starts a new thread — no In-Reply-To."""
+        original = make_email(message_id=["<orig@example.com>"])
+        headers = JMAPClient._build_forward_headers(
+            original, to=[{"email": "bob@example.com"}]
+        )
+        assert "in_reply_to" not in headers
+
+    def test_passes_through_to_and_cc(self):
+        original = make_email()
+        to = [{"email": "bob@example.com"}]
+        cc = [{"email": "carol@example.com"}]
+        headers = JMAPClient._build_forward_headers(original, to=to, cc=cc)
+        assert headers["to"] == to
+        assert headers["cc"] == cc
+
+    def test_cc_defaults_to_none(self):
+        original = make_email()
+        headers = JMAPClient._build_forward_headers(
+            original, to=[{"email": "bob@example.com"}]
+        )
+        assert headers["cc"] is None
+
+    def test_handles_empty_references_and_no_message_id(self):
+        original = make_email(message_id=[], references=[])
+        headers = JMAPClient._build_forward_headers(
+            original, to=[{"email": "bob@example.com"}]
+        )
+        assert headers["references"] == []

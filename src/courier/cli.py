@@ -7,6 +7,7 @@ Usage:
     courier search <query>     Search emails
     courier sent               Recently sent messages (last 7 days)
     courier digest <thread>    Quote-stripped, budgeted thread digest
+    courier forward <id> <to>  Forward an email (draft by default)
     courier read <email_id>    Read a specific email
     courier today              Today's calendar
     courier week               This week's calendar
@@ -287,6 +288,39 @@ async def cmd_digest(args):
             print()
             print(msg["body"])
             print("─" * 60)
+
+
+async def cmd_forward(args):
+    """Forward an email, re-attaching the original as .eml by default."""
+    config = CourierConfig.load()
+    account = config.get_account()
+
+    # Body: literal, from file, or stdin ("-")
+    if args.body == "-":
+        body = sys.stdin.read()
+    elif args.body:
+        p = Path(args.body)
+        body = p.read_text() if p.is_file() else args.body
+    else:
+        body = ""
+
+    to = [addr.strip() for addr in args.to.split(",") if addr.strip()]
+    cc = (
+        [addr.strip() for addr in args.cc.split(",") if addr.strip()]
+        if args.cc
+        else None
+    )
+
+    async with JMAPClient(account) as jmap:
+        result = await jmap.forward(
+            email_id=args.email_id,
+            to=to,
+            body=body,
+            cc=cc,
+            include_original=not args.no_original,
+            send=args.send,
+        )
+        print(f"{result['status']}: {result['id']}")
 
 
 async def cmd_read(args):
@@ -588,6 +622,23 @@ def main():
     p.add_argument("thread_id")
     p.add_argument("--max-tokens", type=int, default=4000)
 
+    # forward
+    p = sub.add_parser("forward", help="Forward an email")
+    p.add_argument("email_id")
+    p.add_argument("to", help="Recipient address(es), comma-separated")
+    p.add_argument(
+        "--body",
+        default="",
+        help="Literal body, path to file, or '-' for stdin",
+    )
+    p.add_argument("--cc", help="CC address(es), comma-separated")
+    p.add_argument("--send", action="store_true", help="Send instead of draft")
+    p.add_argument(
+        "--no-original",
+        action="store_true",
+        help="Skip re-attaching the original .eml",
+    )
+
     # read
     p = sub.add_parser("read", help="Read an email")
     p.add_argument("email_id")
@@ -671,6 +722,7 @@ def main():
         "search": cmd_search,
         "sent": cmd_sent,
         "digest": cmd_digest,
+        "forward": cmd_forward,
         "read": cmd_read,
         "today": cmd_today,
         "week": cmd_week,

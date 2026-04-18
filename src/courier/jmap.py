@@ -78,6 +78,7 @@ class Email:
     attachments: list[Attachment] = field(default_factory=list)
     message_id: list[str] = field(default_factory=list)
     reply_to_addrs: list[str] = field(default_factory=list)
+    blob_id: str = ""  # RFC 8621 §4.1.1 — reference to the raw RFC 5322 MIME
 
     def summary(self, max_body: int = 500) -> dict[str, Any]:
         """Token-efficient representation for context windows."""
@@ -115,7 +116,7 @@ class JMAPClient:
     """Async JMAP client for email operations."""
 
     MAIL_PROPERTIES = [
-        "id", "threadId", "mailboxIds", "from", "to", "cc", "subject",
+        "id", "blobId", "threadId", "mailboxIds", "from", "to", "cc", "subject",
         "receivedAt", "preview", "textBody", "htmlBody", "bodyStructure",
         "bodyValues", "keywords", "hasAttachment", "inReplyTo", "references",
         "size", "messageId", "replyTo",
@@ -356,6 +357,33 @@ class JMAPClient:
             "body": body,
         }
 
+    @staticmethod
+    def _build_forward_headers(
+        original: "Email",
+        to: list[dict[str, str]],
+        cc: list[dict[str, str]] | None = None,
+    ) -> dict[str, Any]:
+        """Compose forward fields from the original email.
+
+        Unlike reply, forward starts a new thread — no In-Reply-To — but
+        still chains References for client-side threading heuristics.
+        Returns a dict with keys: subject, references, to, cc.
+        """
+        subj = original.subject or ""
+        fwd_subject = subj if subj.lower().startswith("fwd:") else f"Fwd: {subj}"
+
+        orig_mid = original.message_id[0] if original.message_id else ""
+        refs = list(original.references or [])
+        if orig_mid and orig_mid not in refs:
+            refs.append(orig_mid)
+
+        return {
+            "subject": fwd_subject,
+            "references": refs,
+            "to": to,
+            "cc": cc,
+        }
+
     def _parse_email(self, raw: dict[str, Any]) -> Email:
         """Parse JMAP Email object into our optimized representation."""
         from_addr = raw.get("from", [{}])
@@ -403,6 +431,7 @@ class JMAPClient:
             attachments=attachments,
             message_id=raw.get("messageId") or [],
             reply_to_addrs=[a.get("email", "") for a in raw.get("replyTo") or []],
+            blob_id=raw.get("blobId", ""),
         )
 
     # ── Query operations ─────────────────────────────────────────────
@@ -1064,6 +1093,73 @@ class JMAPClient:
                 cc=composed["cc"],
                 in_reply_to=composed["in_reply_to"],
                 references=composed["references"],
+            )
+            return {"id": draft_id, "status": "draft"}
+
+    async def forward(
+        self,
+        email_id: str,
+        to: list[str],
+        body: str,
+        include_original: bool = True,
+        send: bool = False,
+        cc: list[str] | None = None,
+    ) -> dict[str, str]:
+        """Forward an email, optionally re-attaching the original as .eml.
+
+        Defaults to draft (``send=False``), matching ``reply_to`` semantics.
+        When ``include_original`` is True, the original's raw RFC 5322 MIME
+        is downloaded via ``Email.blobId`` and re-uploaded as a
+        ``message/rfc822`` attachment.
+
+        Returns ``{"id": <email_id>, "status": "draft" | "sent"}``.
+        """
+        original = await self.get_email(email_id)
+        to_dicts = [{"email": addr} for addr in to]
+        cc_dicts = [{"email": addr} for addr in cc] if cc else None
+        headers = self._build_forward_headers(
+            original, to=to_dicts, cc=cc_dicts,
+        )
+
+        attachments: list[dict[str, Any]] | None = None
+        if include_original:
+            if not original.blob_id:
+                raise ValueError(
+                    f"Cannot forward {email_id}: no blobId on Email (RFC 8621 "
+                    "§4.1.1 mandates it — refetch or upgrade the server)."
+                )
+            raw = await self.download_blob(
+                original.blob_id, content_type="message/rfc822"
+            )
+            upload = await self.upload_blob(raw, content_type="message/rfc822")
+            # Derive a safe .eml filename from the original subject.
+            safe_subj = (original.subject or "forwarded").replace("/", "_")[:200]
+            attachments = [{
+                "blobId": upload["blobId"],
+                "type": "message/rfc822",
+                "name": f"{safe_subj}.eml",
+                "size": upload.get("size", len(raw)),
+                "disposition": "attachment",
+            }]
+
+        if send:
+            new_id = await self.send_email(
+                to=headers["to"],
+                subject=headers["subject"],
+                body=body,
+                cc=headers["cc"],
+                references=headers["references"],
+                attachments=attachments,
+            )
+            return {"id": new_id, "status": "sent"}
+        else:
+            draft_id = await self.create_draft(
+                to=headers["to"],
+                subject=headers["subject"],
+                body=body,
+                cc=headers["cc"],
+                references=headers["references"],
+                attachments=attachments,
             )
             return {"id": draft_id, "status": "draft"}
 

@@ -164,6 +164,34 @@ TOOLS = [
         },
     ),
     Tool(
+        name="email_forward",
+        description=(
+            "Forward an email with a note. Re-attaches the original as a "
+            "message/rfc822 .eml by default. Defaults to draft (send=false) "
+            "matching email_reply semantics."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "email_id": {"type": "string", "description": "ID of the message to forward"},
+                "to": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Recipient email addresses",
+                },
+                "body": {"type": "string", "description": "Forward note / cover text"},
+                "cc": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional CC addresses",
+                },
+                "include_original": {"type": "boolean", "default": True},
+                "send": {"type": "boolean", "default": False},
+            },
+            "required": ["email_id", "to", "body"],
+        },
+    ),
+    Tool(
         name="email_read",
         description="Read a specific email by ID. Returns full body text.",
         inputSchema={
@@ -514,6 +542,18 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
                 max_tokens=arguments.get("max_tokens", 4000),
             )
             return _text(digest)
+
+        elif name == "email_forward":
+            jmap = await _get_jmap()
+            result = await jmap.forward(
+                email_id=arguments["email_id"],
+                to=_ensure_list(arguments["to"]),
+                body=arguments["body"],
+                cc=_ensure_list(arguments["cc"]) if arguments.get("cc") else None,
+                include_original=arguments.get("include_original", True),
+                send=arguments.get("send", False),
+            )
+            return _text(result)
 
         elif name == "email_read":
             jmap = await _get_jmap()

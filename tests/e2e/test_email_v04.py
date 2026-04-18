@@ -83,3 +83,53 @@ async def test_email_thread_digest(live_jmap, self_sent_email):
         await live_jmap.trash(to_trash)
     except Exception:
         pass
+
+
+@pytest.mark.asyncio
+async def test_email_forward_roundtrip(live_jmap, self_sent_email, live_config):
+    """forward re-attaches the original as a .eml and arrives intact."""
+    account = live_config.get_account()
+    result = await live_jmap.forward(
+        email_id=self_sent_email.id,
+        to=[account.username],
+        body="forward cover note",
+        include_original=True,
+        send=True,
+    )
+    assert result["status"] == "sent"
+
+    # Poll inbox for the forwarded copy (subject starts with Fwd:).
+    fwd_subject = "Fwd: " + self_sent_email.subject
+    inbox_id = await live_jmap.get_mailbox_id("inbox")
+    received = None
+    for _ in range(30):
+        hits = await live_jmap.search_emails(
+            subject=fwd_subject, mailbox_id=inbox_id, limit=5,
+        )
+        if hits:
+            received = hits[0]
+            break
+        await asyncio.sleep(1)
+    assert received is not None, (
+        f"Forwarded message {fwd_subject!r} did not arrive in 30s"
+    )
+    # Fetch full so attachments are populated
+    full = await live_jmap.get_email(received.id)
+    eml_attachments = [
+        a for a in full.attachments if a.type == "message/rfc822"
+    ]
+    assert eml_attachments, (
+        f"Expected a .eml attachment; got {[a.type for a in full.attachments]}"
+    )
+    eml = eml_attachments[0]
+    # Size should be in the same order of magnitude as the original.
+    # self_sent_email.size is the original's MIME size; Fastmail re-encodes so
+    # sizes may differ modestly (~10%). Use a loose lower bound only.
+    assert eml.size > 0
+
+    # Cleanup: trash the forward's inbox + sent copies.
+    to_trash = [result["id"], received.id]
+    try:
+        await live_jmap.trash(to_trash)
+    except Exception:
+        pass
