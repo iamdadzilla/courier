@@ -278,7 +278,11 @@ TOOLS = [
     ),
     Tool(
         name="calendar_create",
-        description="Create a calendar event.",
+        description=(
+            "Create a calendar event. Set show_as='free' for events that "
+            "appear on the calendar but don't block the time slot in "
+            "free/busy queries (e.g., a colleague's session you're monitoring)."
+        ),
         inputSchema={
             "type": "object",
             "properties": {
@@ -288,7 +292,21 @@ TOOLS = [
                 "location": {"type": "string"},
                 "description": {"type": "string"},
                 "calendar": {"type": "string", "description": "Calendar name"},
-                "attendees": {"type": "array", "items": {"type": "string"}, "description": "Attendee email addresses"},
+                "attendees": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Attendee email addresses",
+                },
+                "show_as": {
+                    "type": "string",
+                    "enum": ["busy", "free"],
+                    "default": "busy",
+                    "description": (
+                        "Free/busy transparency per RFC 5545 TRANSP. "
+                        "'busy' (default) blocks the slot in free/busy queries; "
+                        "'free' keeps the slot available."
+                    ),
+                },
             },
             "required": ["summary", "start", "end"],
         },
@@ -573,6 +591,7 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
                 calendar_name=arguments.get("calendar"),
                 attendees=arguments.get("attendees"),
                 all_day=is_all_day,
+                show_as=arguments.get("show_as", "busy"),
             )
             return _text(event.summary_dict(local_tz=cal.local_tz))
 
