@@ -148,6 +148,22 @@ TOOLS = [
         },
     ),
     Tool(
+        name="email_thread_digest",
+        description=(
+            "Compact, quote-stripped thread payload trimmed to a token budget. "
+            "Returns chronological messages with reply-quote noise removed and "
+            "overflow truncated. Replaces manual bodyValues extraction."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "thread_id": {"type": "string", "description": "Thread ID"},
+                "max_tokens": {"type": "integer", "default": 4000},
+            },
+            "required": ["thread_id"],
+        },
+    ),
+    Tool(
         name="email_read",
         description="Read a specific email by ID. Returns full body text.",
         inputSchema={
@@ -490,6 +506,14 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
                 limit=arguments.get("limit", 20),
             )
             return _text([e.summary() for e in emails])
+
+        elif name == "email_thread_digest":
+            jmap = await _get_jmap()
+            digest = await jmap.build_thread_digest(
+                thread_id=arguments["thread_id"],
+                max_tokens=arguments.get("max_tokens", 4000),
+            )
+            return _text(digest)
 
         elif name == "email_read":
             jmap = await _get_jmap()

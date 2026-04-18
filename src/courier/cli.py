@@ -6,6 +6,7 @@ Usage:
     courier new                Show new emails since last check
     courier search <query>     Search emails
     courier sent               Recently sent messages (last 7 days)
+    courier digest <thread>    Quote-stripped, budgeted thread digest
     courier read <email_id>    Read a specific email
     courier today              Today's calendar
     courier week               This week's calendar
@@ -259,6 +260,33 @@ async def cmd_sent(args):
             print(f"  → {to}: {e.subject}")
             print(f"     {e.date[:16]}  id:{e.id}")
             print()
+
+
+async def cmd_digest(args):
+    """Print a quote-stripped, token-budgeted thread digest."""
+    config = CourierConfig.load()
+    account = config.get_account()
+
+    async with JMAPClient(account) as jmap:
+        result = await jmap.build_thread_digest(
+            thread_id=args.thread_id,
+            max_tokens=args.max_tokens,
+        )
+        print(
+            f"Thread {result['thread_id']}: "
+            f"{result['included']}/{result['message_count']} messages"
+            + ("  [truncated]" if result["truncated"] else "")
+        )
+        print("─" * 60)
+        for msg in result["messages"]:
+            print(f"From: {msg['from']}")
+            print(f"Date: {msg['date']}")
+            print(f"Subject: {msg['subject']}")
+            if msg["attachments"]:
+                print(f"Attachments: {len(msg['attachments'])}")
+            print()
+            print(msg["body"])
+            print("─" * 60)
 
 
 async def cmd_read(args):
@@ -555,6 +583,11 @@ def main():
     p.add_argument("--since", help="ISO-8601 UTC timestamp (default: 7 days ago)")
     p.add_argument("-n", "--limit", type=int, default=20)
 
+    # digest
+    p = sub.add_parser("digest", help="Quote-stripped thread digest")
+    p.add_argument("thread_id")
+    p.add_argument("--max-tokens", type=int, default=4000)
+
     # read
     p = sub.add_parser("read", help="Read an email")
     p.add_argument("email_id")
@@ -637,6 +670,7 @@ def main():
         "new": cmd_new,
         "search": cmd_search,
         "sent": cmd_sent,
+        "digest": cmd_digest,
         "read": cmd_read,
         "today": cmd_today,
         "week": cmd_week,

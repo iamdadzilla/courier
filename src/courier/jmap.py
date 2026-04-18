@@ -7,6 +7,7 @@ just enough of RFC 8620/8621 to be a complete email client — no more.
 from __future__ import annotations
 
 import asyncio
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
@@ -552,6 +553,38 @@ class JMAPClient:
             "%Y-%m-%dT%H:%M:%SZ"
         )
 
+    _ORIGINAL_MESSAGE_RE = re.compile(
+        r"^-{2,}\s*Original Message\s*-{2,}\s*$", re.IGNORECASE
+    )
+    _ON_WROTE_RE = re.compile(r"^On .+wrote:\s*$")
+
+    @staticmethod
+    def _strip_quoted_reply(body: str) -> str:
+        """Trim quoted-reply noise from the end of an email body.
+
+        Handles three common patterns: Outlook "-----Original Message-----"
+        headers, Gmail/RFC "On <date>, <sender> wrote:" attributions, and
+        bare trailing ``>``-prefixed blocks. Cuts at the earliest match.
+        """
+        if not body:
+            return ""
+        lines = body.splitlines()
+        cut = len(lines)
+        for i, line in enumerate(lines):
+            stripped = line.strip()
+            if JMAPClient._ORIGINAL_MESSAGE_RE.match(stripped):
+                cut = i
+                break
+            if JMAPClient._ON_WROTE_RE.match(stripped):
+                cut = i
+                break
+            if line.startswith(">") and any(
+                not prev.startswith(">") and prev.strip() for prev in lines[:i]
+            ):
+                cut = i
+                break
+        return "\n".join(lines[:cut]).rstrip()
+
     async def search_emails(
         self,
         query: str | None = None,
@@ -672,6 +705,45 @@ class JMAPClient:
         ])
         emails = responses[0][1].get("list", [])
         return [self._parse_email(e) for e in emails]
+
+    async def build_thread_digest(
+        self, thread_id: str, max_tokens: int = 4000
+    ) -> dict[str, Any]:
+        """Compact, quote-stripped thread payload for direct agent consumption.
+
+        Returns the chronological messages with quoted-reply noise removed and
+        the running body-char total capped at roughly ``max_tokens`` tokens
+        (heuristic: 4 chars ≈ 1 token). Messages beyond the budget are dropped
+        and ``truncated`` is set True.
+        """
+        thread = await self.get_thread(thread_id)
+        char_budget = max_tokens * 4
+        char_total = 0
+        messages: list[dict[str, Any]] = []
+        for email in thread:
+            stripped = self._strip_quoted_reply(email.body_text)
+            if char_total + len(stripped) > char_budget and messages:
+                break
+            char_total += len(stripped)
+            messages.append({
+                "id": email.id,
+                "from": (
+                    f"{email.from_name} <{email.from_address}>"
+                    if email.from_name
+                    else email.from_address
+                ),
+                "date": email.date,
+                "subject": email.subject,
+                "body": stripped,
+                "attachments": [a.summary_dict() for a in email.attachments],
+            })
+        return {
+            "thread_id": thread_id,
+            "message_count": len(thread),
+            "included": len(messages),
+            "truncated": len(messages) < len(thread),
+            "messages": messages,
+        }
 
     # ── Mutation operations ──────────────────────────────────────────
 
