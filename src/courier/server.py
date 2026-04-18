@@ -129,6 +129,25 @@ TOOLS = [
         },
     ),
     Tool(
+        name="email_sent_since",
+        description=(
+            "List messages from the Sent mailbox sent after a timestamp. "
+            "Replaces the manual from:me search pattern for "
+            "'what have I sent recently'."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "after": {
+                    "type": "string",
+                    "description": "ISO-8601 UTC timestamp (e.g. 2026-04-18T00:00:00Z)",
+                },
+                "limit": {"type": "integer", "default": 20, "maximum": 100},
+            },
+            "required": ["after"],
+        },
+    ),
+    Tool(
         name="email_read",
         description="Read a specific email by ID. Returns full body text.",
         inputSchema={
@@ -461,6 +480,14 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
                 after=arguments.get("after"),
                 before=arguments.get("before"),
                 limit=arguments.get("limit", 50),
+            )
+            return _text([e.summary() for e in emails])
+
+        elif name == "email_sent_since":
+            jmap = await _get_jmap()
+            emails = await jmap.list_sent(
+                after=arguments["after"],
+                limit=arguments.get("limit", 20),
             )
             return _text([e.summary() for e in emails])
 

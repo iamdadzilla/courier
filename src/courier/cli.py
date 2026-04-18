@@ -5,6 +5,7 @@ Usage:
     courier inbox              Show triaged inbox
     courier new                Show new emails since last check
     courier search <query>     Search emails
+    courier sent               Recently sent messages (last 7 days)
     courier read <email_id>    Read a specific email
     courier today              Today's calendar
     courier week               This week's calendar
@@ -19,6 +20,7 @@ import asyncio
 import getpass
 import json
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .config import AccountConfig, CourierConfig, DEFAULT_CONFIG_DIR
@@ -233,6 +235,28 @@ async def cmd_search(args):
         print(f"{len(emails)} result(s)\n")
         for e in emails:
             print(f"  {e.from_name or e.from_address}: {e.subject}")
+            print(f"     {e.date[:16]}  id:{e.id}")
+            print()
+
+
+async def cmd_sent(args):
+    """List recently sent messages."""
+    config = CourierConfig.load()
+    account = config.get_account()
+
+    if args.since:
+        after = args.since
+    else:
+        after = (datetime.now(timezone.utc) - timedelta(days=7)).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"
+        )
+
+    async with JMAPClient(account) as jmap:
+        emails = await jmap.list_sent(after=after, limit=args.limit)
+        print(f"{len(emails)} sent since {after}\n")
+        for e in emails:
+            to = ", ".join(e.to) or "(no recipient)"
+            print(f"  → {to}: {e.subject}")
             print(f"     {e.date[:16]}  id:{e.id}")
             print()
 
@@ -526,6 +550,11 @@ def main():
     p.add_argument("-f", "--from-addr")
     p.add_argument("-n", "--limit", type=int, default=50)
 
+    # sent
+    p = sub.add_parser("sent", help="Show recently sent messages")
+    p.add_argument("--since", help="ISO-8601 UTC timestamp (default: 7 days ago)")
+    p.add_argument("-n", "--limit", type=int, default=20)
+
     # read
     p = sub.add_parser("read", help="Read an email")
     p.add_argument("email_id")
@@ -607,6 +636,7 @@ def main():
         "inbox": cmd_inbox,
         "new": cmd_new,
         "search": cmd_search,
+        "sent": cmd_sent,
         "read": cmd_read,
         "today": cmd_today,
         "week": cmd_week,

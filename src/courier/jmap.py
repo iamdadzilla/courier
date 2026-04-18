@@ -609,6 +609,19 @@ class JMAPClient:
         emails_data = responses[1][1].get("list", [])
         return [self._parse_email(e) for e in emails_data]
 
+    async def list_sent(self, after: str, limit: int = 20) -> list[Email]:
+        """List messages from the Sent mailbox since ``after``.
+
+        Dedicated primitive for "what did I send recently?" — promotes a
+        pattern that previously required a manual ``from:me`` search chain.
+        """
+        sent_id = await self.get_mailbox_id("sent")
+        return await self.search_emails(
+            mailbox_id=sent_id,
+            after=after,
+            limit=limit,
+        )
+
     async def get_email(self, email_id: str) -> Email:
         """Get a single email by ID."""
         responses = await self._call([
