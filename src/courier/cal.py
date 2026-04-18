@@ -34,6 +34,7 @@ class Event:
     recurrence_id: str | None = None
     calendar_name: str = ""
     raw_url: str = ""  # For mutations
+    show_as: str = "busy"  # "busy" (TRANSP:OPAQUE) or "free" (TRANSP:TRANSPARENT)
 
     @property
     def duration_minutes(self) -> int:
@@ -76,6 +77,8 @@ class Event:
             result["status"] = self.status
         if self.is_all_day:
             result["all_day"] = True
+        if self.show_as != "busy":
+            result["show_as"] = self.show_as
         return result
 
 
@@ -231,6 +234,12 @@ class CalDAVClient:
         if hasattr(comp, "organizer"):
             organizer = str(comp.organizer.value).replace("mailto:", "").replace("MAILTO:", "")
 
+        # RFC 5545 §3.8.2.7: TRANSP defaults to OPAQUE when absent.
+        transp = (
+            str(comp.transp.value).upper() if hasattr(comp, "transp") else "OPAQUE"
+        )
+        show_as = "free" if transp == "TRANSPARENT" else "busy"
+
         return Event(
             uid=str(comp.uid.value) if hasattr(comp, "uid") else "",
             summary=str(comp.summary.value) if hasattr(comp, "summary") else "",
@@ -245,6 +254,7 @@ class CalDAVClient:
             recurrence_id=str(comp.recurrence_id.value) if hasattr(comp, "recurrence_id") else None,
             calendar_name=calendar_name,
             raw_url=str(vevent.url) if hasattr(vevent, "url") else "",
+            show_as=show_as,
         )
 
     # ── Query operations ─────────────────────────────────────────────
@@ -352,8 +362,14 @@ class CalDAVClient:
 
         events = self.get_events(start=start, end=end)
 
-        # Build list of busy periods
-        busy = [(e.start, e.end) for e in events if not e.is_all_day]
+        # Build list of busy periods. Skip all-day events (never block free/busy)
+        # and transparent events (RFC 5545 §3.8.2.7: TRANSP:TRANSPARENT means
+        # the event does not occupy the slot for free/busy purposes).
+        busy = [
+            (e.start, e.end)
+            for e in events
+            if not e.is_all_day and e.show_as == "busy"
+        ]
         busy.sort(key=lambda x: x[0])
 
         # Merge overlapping
@@ -427,13 +443,26 @@ class CalDAVClient:
         description: str = "",
         attendees: list[str] | None = None,
         all_day: bool = False,
+        show_as: str = "busy",
     ) -> Event:
         """Create a new calendar event.
 
         For all-day events, pass date objects (not datetime) or set all_day=True.
         All-day events use VALUE=DATE per RFC 5545 §3.6.1, with DTEND set to
         the day *after* the last day of the event.
+
+        ``show_as`` controls free/busy transparency per RFC 5545 §3.8.2.7:
+          - ``"busy"`` (default) emits ``TRANSP:OPAQUE`` — event occupies the
+            slot in free/busy queries and renders as busy in calendar clients.
+          - ``"free"`` emits ``TRANSP:TRANSPARENT`` — event appears on the
+            calendar but the slot stays available in free/busy queries.
+        Honored by Fastmail web, Apple Calendar, and every RFC-compliant
+        CalDAV client.
         """
+        if show_as not in ("busy", "free"):
+            raise ValueError(
+                f"show_as must be 'busy' or 'free' (got {show_as!r})"
+            )
         self._ensure_connected()
 
         calendars = self._calendars
@@ -475,6 +504,8 @@ class CalDAVClient:
             dt_start_line = f"DTSTART:{start.strftime('%Y%m%dT%H%M%SZ')}"
             dt_end_line = f"DTEND:{end.strftime('%Y%m%dT%H%M%SZ')}"
 
+        transp_line = "TRANSP:TRANSPARENT" if show_as == "free" else "TRANSP:OPAQUE"
+
         ical = f"""BEGIN:VCALENDAR
 VERSION:2.0
 PRODID:-//Courier//AI-Native Calendar//EN
@@ -485,6 +516,7 @@ SUMMARY:{summary}
 LOCATION:{location}
 DESCRIPTION:{description}{attendee_lines}
 STATUS:CONFIRMED
+{transp_line}
 END:VEVENT
 END:VCALENDAR"""
 

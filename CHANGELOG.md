@@ -3,6 +3,25 @@
 All notable changes to Courier are documented here. Format loosely based on
 [Keep a Changelog](https://keepachangelog.com/); versioning follows SemVer.
 
+## [0.3.3] — 2026-04-17
+
+### Added
+- **`show_as` parameter on `calendar_create`** — mark events as "busy" (default)
+  or "free" per RFC 5545 §3.8.2.7 (the `TRANSP` property). Use `show_as="free"`
+  for events that should appear on the calendar but leave the slot available
+  in free/busy queries — e.g. a colleague's session you're monitoring, an
+  informational hold, or a travel day that doesn't truly block your schedule.
+  Honored by Fastmail web, Apple Calendar, and every RFC-compliant CalDAV
+  client.
+- **`Event.show_as`** — new field on the event dataclass, populated from the
+  `TRANSP` property on read. Surfaced in `summary_dict()` when non-default.
+
+### Fixed
+- `CalDAVClient.free_busy` was counting every non-all-day event as busy,
+  ignoring `TRANSP:TRANSPARENT`. Transparent events now correctly leave
+  their slot available in free/busy queries — matching what Fastmail web
+  and Apple Calendar already show and what RFC 5545 §3.8.2.7 requires.
+
 ## [0.3.2] — 2026-04-17
 
 ### Changed
