@@ -7,6 +7,7 @@ just enough of RFC 8620/8621 to be a complete email client — no more.
 from __future__ import annotations
 
 import asyncio
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
@@ -77,6 +78,7 @@ class Email:
     attachments: list[Attachment] = field(default_factory=list)
     message_id: list[str] = field(default_factory=list)
     reply_to_addrs: list[str] = field(default_factory=list)
+    blob_id: str = ""  # RFC 8621 §4.1.1 — reference to the raw RFC 5322 MIME
 
     def summary(self, max_body: int = 500) -> dict[str, Any]:
         """Token-efficient representation for context windows."""
@@ -114,7 +116,7 @@ class JMAPClient:
     """Async JMAP client for email operations."""
 
     MAIL_PROPERTIES = [
-        "id", "threadId", "mailboxIds", "from", "to", "cc", "subject",
+        "id", "blobId", "threadId", "mailboxIds", "from", "to", "cc", "subject",
         "receivedAt", "preview", "textBody", "htmlBody", "bodyStructure",
         "bodyValues", "keywords", "hasAttachment", "inReplyTo", "references",
         "size", "messageId", "replyTo",
@@ -355,6 +357,33 @@ class JMAPClient:
             "body": body,
         }
 
+    @staticmethod
+    def _build_forward_headers(
+        original: "Email",
+        to: list[dict[str, str]],
+        cc: list[dict[str, str]] | None = None,
+    ) -> dict[str, Any]:
+        """Compose forward fields from the original email.
+
+        Unlike reply, forward starts a new thread — no In-Reply-To — but
+        still chains References for client-side threading heuristics.
+        Returns a dict with keys: subject, references, to, cc.
+        """
+        subj = original.subject or ""
+        fwd_subject = subj if subj.lower().startswith("fwd:") else f"Fwd: {subj}"
+
+        orig_mid = original.message_id[0] if original.message_id else ""
+        refs = list(original.references or [])
+        if orig_mid and orig_mid not in refs:
+            refs.append(orig_mid)
+
+        return {
+            "subject": fwd_subject,
+            "references": refs,
+            "to": to,
+            "cc": cc,
+        }
+
     def _parse_email(self, raw: dict[str, Any]) -> Email:
         """Parse JMAP Email object into our optimized representation."""
         from_addr = raw.get("from", [{}])
@@ -402,6 +431,7 @@ class JMAPClient:
             attachments=attachments,
             message_id=raw.get("messageId") or [],
             reply_to_addrs=[a.get("email", "") for a in raw.get("replyTo") or []],
+            blob_id=raw.get("blobId", ""),
         )
 
     # ── Query operations ─────────────────────────────────────────────
@@ -552,6 +582,38 @@ class JMAPClient:
             "%Y-%m-%dT%H:%M:%SZ"
         )
 
+    _ORIGINAL_MESSAGE_RE = re.compile(
+        r"^-{2,}\s*Original Message\s*-{2,}\s*$", re.IGNORECASE
+    )
+    _ON_WROTE_RE = re.compile(r"^On .+wrote:\s*$")
+
+    @staticmethod
+    def _strip_quoted_reply(body: str) -> str:
+        """Trim quoted-reply noise from the end of an email body.
+
+        Handles three common patterns: Outlook "-----Original Message-----"
+        headers, Gmail/RFC "On <date>, <sender> wrote:" attributions, and
+        bare trailing ``>``-prefixed blocks. Cuts at the earliest match.
+        """
+        if not body:
+            return ""
+        lines = body.splitlines()
+        cut = len(lines)
+        for i, line in enumerate(lines):
+            stripped = line.strip()
+            if JMAPClient._ORIGINAL_MESSAGE_RE.match(stripped):
+                cut = i
+                break
+            if JMAPClient._ON_WROTE_RE.match(stripped):
+                cut = i
+                break
+            if line.startswith(">") and any(
+                not prev.startswith(">") and prev.strip() for prev in lines[:i]
+            ):
+                cut = i
+                break
+        return "\n".join(lines[:cut]).rstrip()
+
     async def search_emails(
         self,
         query: str | None = None,
@@ -609,6 +671,19 @@ class JMAPClient:
         emails_data = responses[1][1].get("list", [])
         return [self._parse_email(e) for e in emails_data]
 
+    async def list_sent(self, after: str, limit: int = 20) -> list[Email]:
+        """List messages from the Sent mailbox since ``after``.
+
+        Dedicated primitive for "what did I send recently?" — promotes a
+        pattern that previously required a manual ``from:me`` search chain.
+        """
+        sent_id = await self.get_mailbox_id("sent")
+        return await self.search_emails(
+            mailbox_id=sent_id,
+            after=after,
+            limit=limit,
+        )
+
     async def get_email(self, email_id: str) -> Email:
         """Get a single email by ID."""
         responses = await self._call([
@@ -659,6 +734,45 @@ class JMAPClient:
         ])
         emails = responses[0][1].get("list", [])
         return [self._parse_email(e) for e in emails]
+
+    async def build_thread_digest(
+        self, thread_id: str, max_tokens: int = 4000
+    ) -> dict[str, Any]:
+        """Compact, quote-stripped thread payload for direct agent consumption.
+
+        Returns the chronological messages with quoted-reply noise removed and
+        the running body-char total capped at roughly ``max_tokens`` tokens
+        (heuristic: 4 chars ≈ 1 token). Messages beyond the budget are dropped
+        and ``truncated`` is set True.
+        """
+        thread = await self.get_thread(thread_id)
+        char_budget = max_tokens * 4
+        char_total = 0
+        messages: list[dict[str, Any]] = []
+        for email in thread:
+            stripped = self._strip_quoted_reply(email.body_text)
+            if char_total + len(stripped) > char_budget and messages:
+                break
+            char_total += len(stripped)
+            messages.append({
+                "id": email.id,
+                "from": (
+                    f"{email.from_name} <{email.from_address}>"
+                    if email.from_name
+                    else email.from_address
+                ),
+                "date": email.date,
+                "subject": email.subject,
+                "body": stripped,
+                "attachments": [a.summary_dict() for a in email.attachments],
+            })
+        return {
+            "thread_id": thread_id,
+            "message_count": len(thread),
+            "included": len(messages),
+            "truncated": len(messages) < len(thread),
+            "messages": messages,
+        }
 
     # ── Mutation operations ──────────────────────────────────────────
 
@@ -786,14 +900,15 @@ class JMAPClient:
 
     async def test_cleanup(
         self,
-        prefix: str = "[courier-e2e",
+        prefix: str = "[courier-",
         dry_run: bool = False,
         limit: int = 500,
     ) -> dict[str, int]:
-        """Sweep E2E test artifacts matching a subject prefix to Trash.
+        """Sweep E2E test + probe artifacts matching a subject prefix to Trash.
 
-        Finds stray ``[courier-e2e*]`` messages left behind by E2E fixture
-        teardowns that timed out or crashed pre-yield, and moves them to
+        Finds stray ``[courier-*]`` messages left behind by E2E fixture
+        teardowns that timed out or crashed pre-yield (``[courier-e2e*]``) or
+        by ad-hoc probe scripts (``[courier-probe*]``), and moves them to
         Trash. Messages already in Trash are skipped. Safe to run anytime —
         the fixture's happy-path cleanup and this sweeper are idempotent.
 
@@ -925,7 +1040,14 @@ class JMAPClient:
         if not identity_id:
             identity_id = await self._get_default_identity()
 
-        # Submit for delivery
+        # Resolve mailbox IDs for the atomic post-submission move. Per
+        # RFC 8621 §7.3, onSuccessUpdateEmail patches the Email as part of
+        # the same method call that submits it — without this, the draft
+        # stays stranded in Drafts and `email_sent_since` never sees it.
+        drafts_id = await self.get_mailbox_id("drafts")
+        sent_id = await self.get_mailbox_id("sent")
+
+        # Submit for delivery; on success, move draft → Sent and clear $draft.
         await self._call([
             [
                 "EmailSubmission/set",
@@ -936,6 +1058,13 @@ class JMAPClient:
                             "identityId": identity_id,
                             "emailId": draft_id,
                         }
+                    },
+                    "onSuccessUpdateEmail": {
+                        "#send": {
+                            f"mailboxIds/{drafts_id}": None,
+                            f"mailboxIds/{sent_id}": True,
+                            "keywords/$draft": None,
+                        },
                     },
                 },
                 "0",
@@ -979,6 +1108,73 @@ class JMAPClient:
                 cc=composed["cc"],
                 in_reply_to=composed["in_reply_to"],
                 references=composed["references"],
+            )
+            return {"id": draft_id, "status": "draft"}
+
+    async def forward(
+        self,
+        email_id: str,
+        to: list[str],
+        body: str,
+        include_original: bool = True,
+        send: bool = False,
+        cc: list[str] | None = None,
+    ) -> dict[str, str]:
+        """Forward an email, optionally re-attaching the original as .eml.
+
+        Defaults to draft (``send=False``), matching ``reply_to`` semantics.
+        When ``include_original`` is True, the original's raw RFC 5322 MIME
+        is downloaded via ``Email.blobId`` and re-uploaded as a
+        ``message/rfc822`` attachment.
+
+        Returns ``{"id": <email_id>, "status": "draft" | "sent"}``.
+        """
+        original = await self.get_email(email_id)
+        to_dicts = [{"email": addr} for addr in to]
+        cc_dicts = [{"email": addr} for addr in cc] if cc else None
+        headers = self._build_forward_headers(
+            original, to=to_dicts, cc=cc_dicts,
+        )
+
+        attachments: list[dict[str, Any]] | None = None
+        if include_original:
+            if not original.blob_id:
+                raise ValueError(
+                    f"Cannot forward {email_id}: no blobId on Email (RFC 8621 "
+                    "§4.1.1 mandates it — refetch or upgrade the server)."
+                )
+            raw = await self.download_blob(
+                original.blob_id, content_type="message/rfc822"
+            )
+            upload = await self.upload_blob(raw, content_type="message/rfc822")
+            # Derive a safe .eml filename from the original subject.
+            safe_subj = (original.subject or "forwarded").replace("/", "_")[:200]
+            attachments = [{
+                "blobId": upload["blobId"],
+                "type": "message/rfc822",
+                "name": f"{safe_subj}.eml",
+                "size": upload.get("size", len(raw)),
+                "disposition": "attachment",
+            }]
+
+        if send:
+            new_id = await self.send_email(
+                to=headers["to"],
+                subject=headers["subject"],
+                body=body,
+                cc=headers["cc"],
+                references=headers["references"],
+                attachments=attachments,
+            )
+            return {"id": new_id, "status": "sent"}
+        else:
+            draft_id = await self.create_draft(
+                to=headers["to"],
+                subject=headers["subject"],
+                body=body,
+                cc=headers["cc"],
+                references=headers["references"],
+                attachments=attachments,
             )
             return {"id": draft_id, "status": "draft"}
 

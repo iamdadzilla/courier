@@ -43,6 +43,7 @@ def make_email(**overrides) -> Email:
         size=1500,
         message_id=[],
         reply_to_addrs=[],
+        blob_id="",
     )
     defaults.update(overrides)
     return Email(**defaults)

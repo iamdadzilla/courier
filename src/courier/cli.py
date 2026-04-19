@@ -5,6 +5,9 @@ Usage:
     courier inbox              Show triaged inbox
     courier new                Show new emails since last check
     courier search <query>     Search emails
+    courier sent               Recently sent messages (last 7 days)
+    courier digest <thread>    Quote-stripped, budgeted thread digest
+    courier forward <id> <to>  Forward an email (draft by default)
     courier read <email_id>    Read a specific email
     courier today              Today's calendar
     courier week               This week's calendar
@@ -19,6 +22,7 @@ import asyncio
 import getpass
 import json
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .config import AccountConfig, CourierConfig, DEFAULT_CONFIG_DIR
@@ -235,6 +239,88 @@ async def cmd_search(args):
             print(f"  {e.from_name or e.from_address}: {e.subject}")
             print(f"     {e.date[:16]}  id:{e.id}")
             print()
+
+
+async def cmd_sent(args):
+    """List recently sent messages."""
+    config = CourierConfig.load()
+    account = config.get_account()
+
+    if args.since:
+        after = args.since
+    else:
+        after = (datetime.now(timezone.utc) - timedelta(days=7)).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"
+        )
+
+    async with JMAPClient(account) as jmap:
+        emails = await jmap.list_sent(after=after, limit=args.limit)
+        print(f"{len(emails)} sent since {after}\n")
+        for e in emails:
+            to = ", ".join(e.to) or "(no recipient)"
+            print(f"  → {to}: {e.subject}")
+            print(f"     {e.date[:16]}  id:{e.id}")
+            print()
+
+
+async def cmd_digest(args):
+    """Print a quote-stripped, token-budgeted thread digest."""
+    config = CourierConfig.load()
+    account = config.get_account()
+
+    async with JMAPClient(account) as jmap:
+        result = await jmap.build_thread_digest(
+            thread_id=args.thread_id,
+            max_tokens=args.max_tokens,
+        )
+        print(
+            f"Thread {result['thread_id']}: "
+            f"{result['included']}/{result['message_count']} messages"
+            + ("  [truncated]" if result["truncated"] else "")
+        )
+        print("─" * 60)
+        for msg in result["messages"]:
+            print(f"From: {msg['from']}")
+            print(f"Date: {msg['date']}")
+            print(f"Subject: {msg['subject']}")
+            if msg["attachments"]:
+                print(f"Attachments: {len(msg['attachments'])}")
+            print()
+            print(msg["body"])
+            print("─" * 60)
+
+
+async def cmd_forward(args):
+    """Forward an email, re-attaching the original as .eml by default."""
+    config = CourierConfig.load()
+    account = config.get_account()
+
+    # Body: literal, from file, or stdin ("-")
+    if args.body == "-":
+        body = sys.stdin.read()
+    elif args.body:
+        p = Path(args.body)
+        body = p.read_text() if p.is_file() else args.body
+    else:
+        body = ""
+
+    to = [addr.strip() for addr in args.to.split(",") if addr.strip()]
+    cc = (
+        [addr.strip() for addr in args.cc.split(",") if addr.strip()]
+        if args.cc
+        else None
+    )
+
+    async with JMAPClient(account) as jmap:
+        result = await jmap.forward(
+            email_id=args.email_id,
+            to=to,
+            body=body,
+            cc=cc,
+            include_original=not args.no_original,
+            send=args.send,
+        )
+        print(f"{result['status']}: {result['id']}")
 
 
 async def cmd_read(args):
@@ -482,7 +568,7 @@ async def cmd_reply(args):
 
 
 async def cmd_test_cleanup(args):
-    """Sweep stray E2E test artifacts (default prefix: '[courier-e2e') to Trash."""
+    """Sweep stray E2E + probe artifacts (default prefix: '[courier-') to Trash."""
     config = CourierConfig.load()
     account = config.get_account()
     async with JMAPClient(account) as jmap:
@@ -525,6 +611,33 @@ def main():
     p.add_argument("query", nargs="?")
     p.add_argument("-f", "--from-addr")
     p.add_argument("-n", "--limit", type=int, default=50)
+
+    # sent
+    p = sub.add_parser("sent", help="Show recently sent messages")
+    p.add_argument("--since", help="ISO-8601 UTC timestamp (default: 7 days ago)")
+    p.add_argument("-n", "--limit", type=int, default=20)
+
+    # digest
+    p = sub.add_parser("digest", help="Quote-stripped thread digest")
+    p.add_argument("thread_id")
+    p.add_argument("--max-tokens", type=int, default=4000)
+
+    # forward
+    p = sub.add_parser("forward", help="Forward an email")
+    p.add_argument("email_id")
+    p.add_argument("to", help="Recipient address(es), comma-separated")
+    p.add_argument(
+        "--body",
+        default="",
+        help="Literal body, path to file, or '-' for stdin",
+    )
+    p.add_argument("--cc", help="CC address(es), comma-separated")
+    p.add_argument("--send", action="store_true", help="Send instead of draft")
+    p.add_argument(
+        "--no-original",
+        action="store_true",
+        help="Skip re-attaching the original .eml",
+    )
 
     # read
     p = sub.add_parser("read", help="Read an email")
@@ -580,12 +693,12 @@ def main():
     # test-cleanup
     p = sub.add_parser(
         "test-cleanup",
-        help="Sweep stray E2E test artifacts ([courier-e2e*]) to Trash",
+        help="Sweep stray E2E + probe artifacts ([courier-*]) to Trash",
     )
     p.add_argument(
         "--prefix",
-        default="[courier-e2e",
-        help="Subject prefix to match (default: '[courier-e2e')",
+        default="[courier-",
+        help="Subject prefix to match (default: '[courier-')",
     )
     p.add_argument(
         "--dry-run",
@@ -607,6 +720,9 @@ def main():
         "inbox": cmd_inbox,
         "new": cmd_new,
         "search": cmd_search,
+        "sent": cmd_sent,
+        "digest": cmd_digest,
+        "forward": cmd_forward,
         "read": cmd_read,
         "today": cmd_today,
         "week": cmd_week,

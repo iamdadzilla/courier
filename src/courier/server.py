@@ -129,6 +129,69 @@ TOOLS = [
         },
     ),
     Tool(
+        name="email_sent_since",
+        description=(
+            "List messages from the Sent mailbox sent after a timestamp. "
+            "Replaces the manual from:me search pattern for "
+            "'what have I sent recently'."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "after": {
+                    "type": "string",
+                    "description": "ISO-8601 UTC timestamp (e.g. 2026-04-18T00:00:00Z)",
+                },
+                "limit": {"type": "integer", "default": 20, "maximum": 100},
+            },
+            "required": ["after"],
+        },
+    ),
+    Tool(
+        name="email_thread_digest",
+        description=(
+            "Compact, quote-stripped thread payload trimmed to a token budget. "
+            "Returns chronological messages with reply-quote noise removed and "
+            "overflow truncated. Replaces manual bodyValues extraction."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "thread_id": {"type": "string", "description": "Thread ID"},
+                "max_tokens": {"type": "integer", "default": 4000},
+            },
+            "required": ["thread_id"],
+        },
+    ),
+    Tool(
+        name="email_forward",
+        description=(
+            "Forward an email with a note. Re-attaches the original as a "
+            "message/rfc822 .eml by default. Defaults to draft (send=false) "
+            "matching email_reply semantics."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "email_id": {"type": "string", "description": "ID of the message to forward"},
+                "to": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Recipient email addresses",
+                },
+                "body": {"type": "string", "description": "Forward note / cover text"},
+                "cc": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional CC addresses",
+                },
+                "include_original": {"type": "boolean", "default": True},
+                "send": {"type": "boolean", "default": False},
+            },
+            "required": ["email_id", "to", "body"],
+        },
+    ),
+    Tool(
         name="email_read",
         description="Read a specific email by ID. Returns full body text.",
         inputSchema={
@@ -463,6 +526,34 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
                 limit=arguments.get("limit", 50),
             )
             return _text([e.summary() for e in emails])
+
+        elif name == "email_sent_since":
+            jmap = await _get_jmap()
+            emails = await jmap.list_sent(
+                after=arguments["after"],
+                limit=arguments.get("limit", 20),
+            )
+            return _text([e.summary() for e in emails])
+
+        elif name == "email_thread_digest":
+            jmap = await _get_jmap()
+            digest = await jmap.build_thread_digest(
+                thread_id=arguments["thread_id"],
+                max_tokens=arguments.get("max_tokens", 4000),
+            )
+            return _text(digest)
+
+        elif name == "email_forward":
+            jmap = await _get_jmap()
+            result = await jmap.forward(
+                email_id=arguments["email_id"],
+                to=_ensure_list(arguments["to"]),
+                body=arguments["body"],
+                cc=_ensure_list(arguments["cc"]) if arguments.get("cc") else None,
+                include_original=arguments.get("include_original", True),
+                send=arguments.get("send", False),
+            )
+            return _text(result)
 
         elif name == "email_read":
             jmap = await _get_jmap()
