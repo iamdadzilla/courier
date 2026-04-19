@@ -89,3 +89,9 @@ The codebase is a flat package under `src/courier/`. The dependency graph runs o
 
 - Don't introduce a provider abstraction for a second provider that doesn't exist yet. `AccountConfig.provider` is a string and `cal.py` already branches on `"fastmail"` for URL auto-build — that's the pattern to extend.
 - Don't add fallback strategies (HTML-to-text scraping, IMAP fallback, etc.) on your own initiative. Fail fast and loud; the surrounding user instructions in `~/.claude/CLAUDE.md` explicitly prohibit silent fallbacks.
+
+## Git workflow
+
+- **Commits:** only when Jim asks. Never amend; always create a new commit. Never skip hooks (`--no-verify`, `--no-gpg-sign`, etc.).
+- **Pushes and PRs:** Claude may run `git push` and `gh pr create` — each one still requires Jim's explicit OK for that specific action. Draft the PR title/body and show it before pushing when practical.
+- **Force-push, reset --hard, branch -D, etc.:** never without a direct instruction for that specific destructive operation.
