@@ -3,6 +3,52 @@
 All notable changes to Courier are documented here. Format loosely based on
 [Keep a Changelog](https://keepachangelog.com/); versioning follows SemVer.
 
+## [0.4.1] — 2026-04-19
+
+Closes PR C of the v0.4 plan: cross-account free/busy (Jim + Richard,
+or any set of configured calendars). No breaking changes; `delegate_accounts`
+is optional and pre-v0.4.1 configs load unchanged.
+
+### Added
+- **`calendar_free_both(accounts, start, end, slot_minutes, working_hours, working_days)`**
+  — MCP tool that unions busy intervals across two or more configured
+  calendars and returns slots free on all of them. Honors RFC 5545
+  TRANSP (transparent events don't block) and skips all-day events.
+  Scales to N accounts; primary + any number of delegates.
+- **`delegate_accounts: list[AccountConfig]`** on `CourierConfig` —
+  read-only calendar accounts scoped to free/busy queries. Each delegate
+  carries its own CalDAV app password; no JMAP token required.
+- **`courier add-delegate`** CLI verb — interactive prompt to register
+  a delegate calendar account. Appends to `delegate_accounts` in
+  `~/.config/courier/config.json`.
+- **`courier free-both <email1> <email2> …`** CLI verb — cross-account
+  free-slot report on the command line. Supports `--start`, `--end`,
+  `--slot`, `--all-hours`, `--start-hour`, `--end-hour`.
+- **`CalDAVClient.free_busy_multi(clients, …)`** static method —
+  programmatic entry point; takes a list of CalDAV clients and a time
+  range, returns unioned free slots.
+- **Pure helpers `_free_slots_from_event_lists` and `_compute_free_slots`**
+  on `CalDAVClient` — the merge logic factored out for unit-testability
+  without network. Also used internally by single-account `free_busy`
+  (one fewer copy of the gap/constraint algorithm).
+
+### Changed
+- **`free_busy` refactored to delegate to `_free_slots_from_event_lists`.**
+  Behavior preserved — same unit tests pass unchanged.
+
+### Tests
+- 8 new unit tests in `tests/test_cal_v04.py` covering the merge logic:
+  unions non-overlapping and overlapping busy from multiple accounts,
+  respects `slot_minutes` threshold, honors working-hours + working-days
+  constraints, skips transparent + all-day events.
+- 6 new unit tests in `tests/test_config.py` for delegate persistence:
+  default empty, round-trip, pre-v0.4.1 backward-compat, multiple delegates.
+- 2 new unit tests in `tests/test_cli.py` covering `add-delegate`
+  append semantics.
+- 2 new E2E tests in `tests/e2e/test_calendar_v041.py`, gated on
+  `COURIER_DELEGATE_CONFIGURED=1`, that verify live multi-account
+  free/busy without writing to the delegate's calendar.
+
 ## [0.4.0] — 2026-04-19
 
 The "Agent-Shape Depth" release — four new tools that collapse the most

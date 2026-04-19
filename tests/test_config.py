@@ -115,3 +115,88 @@ class TestGetAccount:
         cfg = CourierConfig()
         with pytest.raises(ValueError):
             cfg.get_account()
+
+
+class TestDelegateAccounts:
+    """v0.4.1 — cross-account free/busy requires read-only delegate accounts."""
+
+    def test_delegate_accounts_default_empty(self):
+        cfg = CourierConfig()
+        assert cfg.delegate_accounts == []
+
+    def test_delegate_accounts_round_trip(self, tmp_config):
+        cfg = CourierConfig(
+            accounts={
+                "fastmail": AccountConfig(
+                    account_id="fastmail", provider="fastmail", api_token="tok",
+                ),
+            },
+            default_account="fastmail",
+            delegate_accounts=[
+                AccountConfig(
+                    account_id="richard",
+                    provider="fastmail",
+                    api_token="",  # calendar-only; no JMAP token needed
+                    app_password="pw-richard",
+                    username="richard@example.com",
+                ),
+            ],
+        )
+        cfg.save(tmp_config)
+        loaded = CourierConfig.load(tmp_config)
+
+        assert len(loaded.delegate_accounts) == 1
+        d = loaded.delegate_accounts[0]
+        assert d.account_id == "richard"
+        assert d.app_password == "pw-richard"
+        assert d.username == "richard@example.com"
+        assert d.provider == "fastmail"
+
+    def test_load_tolerates_absent_delegate_accounts_field(self, tmp_config):
+        """Pre-v0.4.1 configs don't have this field; load must default to []."""
+        tmp_config.write_text(json.dumps({
+            "accounts": {
+                "fastmail": {
+                    "provider": "fastmail",
+                    "api_token": "t",
+                    "app_password": "",
+                    "jmap_url": "https://api.fastmail.com/jmap/session",
+                    "caldav_url": "",
+                    "username": "",
+                    "timezone": "America/Chicago",
+                },
+            },
+            "db_path": "/tmp/foo.db",
+            "default_account": "fastmail",
+        }))
+        loaded = CourierConfig.load(tmp_config)
+        assert loaded.delegate_accounts == []
+
+    def test_multiple_delegates_round_trip(self, tmp_config):
+        cfg = CourierConfig(
+            accounts={
+                "fastmail": AccountConfig(
+                    account_id="fastmail", provider="fastmail", api_token="tok",
+                ),
+            },
+            default_account="fastmail",
+            delegate_accounts=[
+                AccountConfig(
+                    account_id="richard",
+                    provider="fastmail",
+                    api_token="",
+                    app_password="pw-r",
+                    username="richard@example.com",
+                ),
+                AccountConfig(
+                    account_id="linda",
+                    provider="fastmail",
+                    api_token="",
+                    app_password="pw-l",
+                    username="linda@example.com",
+                ),
+            ],
+        )
+        cfg.save(tmp_config)
+        loaded = CourierConfig.load(tmp_config)
+        assert [d.account_id for d in loaded.delegate_accounts] == ["richard", "linda"]

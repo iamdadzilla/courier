@@ -24,6 +24,18 @@ class AccountConfig:
     timezone: str = "America/Chicago"  # Local timezone for calendar output
 
 
+def _account_to_dict(acct: AccountConfig) -> dict:
+    return {
+        "provider": acct.provider,
+        "api_token": acct.api_token,
+        "app_password": acct.app_password,
+        "jmap_url": acct.jmap_url,
+        "caldav_url": acct.caldav_url,
+        "username": acct.username,
+        "timezone": acct.timezone,
+    }
+
+
 @dataclass
 class CourierConfig:
     """Top-level Courier configuration."""
@@ -31,6 +43,9 @@ class CourierConfig:
     accounts: dict[str, AccountConfig] = field(default_factory=dict)
     db_path: Path = DEFAULT_DB_PATH
     default_account: str = ""
+    # v0.4.1: read-only delegate calendar accounts (for cross-account free/busy).
+    # Each delegate typically only has app_password + username populated (calendar-only).
+    delegate_accounts: list[AccountConfig] = field(default_factory=list)
 
     @classmethod
     def load(cls, path: Path | None = None) -> CourierConfig:
@@ -42,10 +57,15 @@ class CourierConfig:
         accounts = {}
         for aid, acct in data.get("accounts", {}).items():
             accounts[aid] = AccountConfig(account_id=aid, **acct)
+        delegates = [
+            AccountConfig(account_id=d.pop("account_id"), **d)
+            for d in data.get("delegate_accounts", [])
+        ]
         return cls(
             accounts=accounts,
             db_path=Path(data.get("db_path", DEFAULT_DB_PATH)),
             default_account=data.get("default_account", ""),
+            delegate_accounts=delegates,
         )
 
     def save(self, path: Path | None = None) -> None:
@@ -54,19 +74,14 @@ class CourierConfig:
         path.parent.mkdir(parents=True, exist_ok=True)
         data = {
             "accounts": {
-                aid: {
-                    "provider": acct.provider,
-                    "api_token": acct.api_token,
-                    "app_password": acct.app_password,
-                    "jmap_url": acct.jmap_url,
-                    "caldav_url": acct.caldav_url,
-                    "username": acct.username,
-                    "timezone": acct.timezone,
-                }
-                for aid, acct in self.accounts.items()
+                aid: _account_to_dict(acct) for aid, acct in self.accounts.items()
             },
             "db_path": str(self.db_path),
             "default_account": self.default_account,
+            "delegate_accounts": [
+                {"account_id": d.account_id, **_account_to_dict(d)}
+                for d in self.delegate_accounts
+            ],
         }
         path.write_text(json.dumps(data, indent=2))
 

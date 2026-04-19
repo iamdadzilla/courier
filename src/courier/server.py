@@ -28,6 +28,8 @@ _config: CourierConfig | None = None
 _jmap: JMAPClient | None = None
 _caldav: CalDAVClient | None = None
 _state: StateStore | None = None
+# v0.4.1: read-only CalDAV clients for delegate accounts (cross-account free/busy).
+_delegate_caldavs: dict[str, CalDAVClient] = {}
 
 
 def _get_config() -> CourierConfig:
@@ -63,6 +65,33 @@ def _get_caldav() -> CalDAVClient:
         _caldav = CalDAVClient(account)
         _caldav.connect()
     return _caldav
+
+
+def _resolve_calendar_client(email: str) -> CalDAVClient:
+    """Find the CalDAV client for a given email — primary or delegate.
+
+    Raises ValueError with the known email list if no match.
+    """
+    config = _get_config()
+    known: list[str] = []
+    # Primary accounts
+    for acct in config.accounts.values():
+        known.append(acct.username)
+        if acct.username == email:
+            return _get_caldav()
+    # Delegates
+    for d in config.delegate_accounts:
+        known.append(d.username)
+        if d.username == email:
+            if d.account_id not in _delegate_caldavs:
+                client = CalDAVClient(d)
+                client.connect()
+                _delegate_caldavs[d.account_id] = client
+            return _delegate_caldavs[d.account_id]
+    raise ValueError(
+        f"No calendar configured for {email!r}. Known: {known}. "
+        f"Run `courier add-delegate` to add a delegate account."
+    )
 
 
 def _text(data: Any) -> list[TextContent]:
@@ -337,6 +366,50 @@ TOOLS = [
                 "end": {"type": "string", "description": "End date (ISO 8601)"},
                 "slot_minutes": {"type": "integer", "description": "Minimum slot duration in minutes", "default": 30},
             },
+        },
+    ),
+    Tool(
+        name="calendar_free_both",
+        description=(
+            "Find time slots free across multiple calendars (primary + delegates). "
+            "Unions busy intervals from all requested accounts and applies working-hours "
+            "constraints. Useful for scheduling across Jim + Richard without reaching for "
+            "Fantastical. Each account must be configured (primary via `courier setup` "
+            "or delegate via `courier add-delegate`)."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "accounts": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Account emails to intersect (e.g. jim@…, richard@…).",
+                },
+                "start": {"type": "string", "description": "Start datetime (ISO 8601)"},
+                "end": {"type": "string", "description": "End datetime (ISO 8601)"},
+                "slot_minutes": {
+                    "type": "integer",
+                    "description": "Minimum slot duration in minutes",
+                    "default": 60,
+                },
+                "working_hours": {
+                    "type": "object",
+                    "description": (
+                        "Constrain to working hours in local tz. "
+                        "Pass {} or omit to return 24/7 gaps."
+                    ),
+                    "properties": {
+                        "start_hour": {"type": "integer", "default": 9},
+                        "end_hour": {"type": "integer", "default": 17},
+                    },
+                },
+                "working_days": {
+                    "type": "array",
+                    "items": {"type": "integer"},
+                    "description": "Weekday ints (Mon=0..Sun=6). Default Mon-Fri.",
+                },
+            },
+            "required": ["accounts"],
         },
     ),
     Tool(
@@ -681,6 +754,32 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
             slots = cal.free_busy(
                 start=start, end=end,
                 slot_minutes=arguments.get("slot_minutes", 30),
+            )
+            return _text(slots)
+
+        elif name == "calendar_free_both":
+            requested = _ensure_list(arguments["accounts"])
+            if len(requested) < 1:
+                raise ValueError("calendar_free_both requires at least one account")
+            clients = [_resolve_calendar_client(e) for e in requested]
+            start = datetime.fromisoformat(arguments["start"]) if "start" in arguments else None
+            end = datetime.fromisoformat(arguments["end"]) if "end" in arguments else None
+            wh = arguments.get("working_hours")
+            working_hours = (
+                (wh["start_hour"], wh["end_hour"])
+                if wh and "start_hour" in wh and "end_hour" in wh
+                else None
+            )
+            working_days = tuple(
+                _ensure_list(arguments["working_days"])
+            ) if "working_days" in arguments else (0, 1, 2, 3, 4)
+            slots = CalDAVClient.free_busy_multi(
+                clients=clients,
+                start=start,
+                end=end,
+                slot_minutes=arguments.get("slot_minutes", 60),
+                working_hours=working_hours,
+                working_days=working_days,
             )
             return _text(slots)
 

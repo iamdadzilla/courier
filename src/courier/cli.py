@@ -100,6 +100,44 @@ async def cmd_setup(args):
     print("Ready. Try: courier inbox")
 
 
+async def cmd_add_delegate(args):
+    """Interactive: add a read-only delegate calendar account (v0.4.1).
+
+    Used by `calendar_free_both` to compute cross-account free/busy (e.g.
+    Jim + Richard). Only CalDAV access is required — no JMAP token.
+    """
+    print("Add Delegate — Read-Only Calendar Account")
+    print("=" * 45)
+    print()
+    print("Use this to let Courier query another person's Fastmail calendar")
+    print("for free/busy (e.g. Jim + Richard). Only CalDAV access is needed.")
+    print()
+    print("From them, you need:")
+    print("  • Their Fastmail email address")
+    print("  • A Fastmail app password scoped to Calendars (CalDAV)")
+    print("    (Settings → Privacy & Security → Third-party apps → Create new)")
+    print()
+
+    account_id = input("Short account ID (e.g. 'richard'): ").strip()
+    email = input("Fastmail email address: ").strip()
+    app_pw = getpass.getpass("CalDAV app password: ").strip()
+
+    delegate = AccountConfig(
+        account_id=account_id,
+        provider="fastmail",
+        api_token="",  # calendar-only; no JMAP token needed
+        app_password=app_pw,
+        username=email,
+    )
+
+    config = CourierConfig.load()
+    config.delegate_accounts.append(delegate)
+    config.save()
+
+    print(f"\nDelegate '{account_id}' saved to {DEFAULT_CONFIG_DIR / 'config.json'}")
+    print(f"Now {len(config.delegate_accounts)} delegate account(s) configured.")
+
+
 async def cmd_test_setup(args):
     """Create the E2E test sandbox: Courier/Tests mailbox + Courier Tests calendar."""
     from .cal import CalDAVClient
@@ -481,6 +519,64 @@ async def cmd_free(args):
         print(f"  {start}–{end}  ({s['duration_min']}min)")
 
 
+async def cmd_free_both(args):
+    """Find slots free across multiple calendars (primary + delegates)."""
+    from datetime import datetime
+
+    from .cal import CalDAVClient
+
+    config = CourierConfig.load()
+
+    # Build one client per requested email. Primary is matched by username;
+    # delegates are matched by username in delegate_accounts.
+    def _client_for(email: str) -> CalDAVClient:
+        for acct in config.accounts.values():
+            if acct.username == email:
+                c = CalDAVClient(acct)
+                c.connect()
+                return c
+        for d in config.delegate_accounts:
+            if d.username == email:
+                c = CalDAVClient(d)
+                c.connect()
+                return c
+        known = [a.username for a in config.accounts.values()] + [
+            d.username for d in config.delegate_accounts
+        ]
+        raise ValueError(f"No calendar for {email!r}. Known: {known}")
+
+    clients = [_client_for(e) for e in args.accounts]
+
+    start = datetime.fromisoformat(args.start) if args.start else None
+    end = datetime.fromisoformat(args.end) if args.end else None
+    wh = None if args.all_hours else (args.start_hour, args.end_hour)
+
+    slots = CalDAVClient.free_busy_multi(
+        clients=clients,
+        start=start,
+        end=end,
+        slot_minutes=args.slot,
+        working_hours=wh,
+    )
+    if not slots:
+        print("No free slots found across all calendars.")
+        return
+
+    print(
+        f"Free slots (≥{args.slot}min) across "
+        f"{len(args.accounts)} calendar(s):\n"
+    )
+    for s in slots:
+        s_dt = datetime.fromisoformat(s["start"])
+        e_dt = datetime.fromisoformat(s["end"])
+        start_s = s_dt.strftime("%a %b %d %H:%M")
+        if s_dt.date() == e_dt.date():
+            end_s = e_dt.strftime("%H:%M")
+        else:
+            end_s = e_dt.strftime("%a %b %d %H:%M")
+        print(f"  {start_s}–{end_s}  ({s['duration_min']}min)")
+
+
 async def cmd_rsvp(args):
     """Respond to a calendar invite."""
     from .cal import CalDAVClient
@@ -608,6 +704,11 @@ def main():
     # setup
     sub.add_parser("setup", help="Configure Fastmail account")
 
+    sub.add_parser(
+        "add-delegate",
+        help="Add a read-only delegate calendar account (for cross-account free/busy)",
+    )
+
     sub.add_parser("test-setup", help="Create E2E test sandbox (Courier/Tests + Courier Tests)")
 
     # inbox
@@ -675,6 +776,25 @@ def main():
     p.add_argument("--start-hour", type=int, default=9)
     p.add_argument("--end-hour", type=int, default=17)
 
+    # free-both (v0.4.1 — cross-account free/busy)
+    p = sub.add_parser(
+        "free-both",
+        help="Find slots free across multiple calendars (primary + delegates)",
+    )
+    p.add_argument(
+        "accounts",
+        nargs="+",
+        help="Account emails (e.g. jim@… richard@…). Must be configured.",
+    )
+    p.add_argument("--start", help="Start datetime (ISO 8601)")
+    p.add_argument("--end", help="End datetime (ISO 8601)")
+    p.add_argument("--slot", type=int, default=60,
+                   help="Minimum slot duration in minutes (default: 60)")
+    p.add_argument("--all-hours", action="store_true",
+                   help="Include 24/7 gaps (default: Mon-Fri 9-17 local)")
+    p.add_argument("--start-hour", type=int, default=9)
+    p.add_argument("--end-hour", type=int, default=17)
+
     # attachments
     p = sub.add_parser("attachments", help="List attachments on an email")
     p.add_argument("email_id")
@@ -734,6 +854,7 @@ def main():
 
     cmd_map = {
         "setup": cmd_setup,
+        "add-delegate": cmd_add_delegate,
         "test-setup": cmd_test_setup,
         "inbox": cmd_inbox,
         "new": cmd_new,
@@ -745,6 +866,7 @@ def main():
         "today": cmd_today,
         "week": cmd_week,
         "free": cmd_free,
+        "free-both": cmd_free_both,
         "rsvp": cmd_rsvp,
         "attachments": cmd_attachments,
         "download": cmd_download,

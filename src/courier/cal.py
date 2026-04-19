@@ -361,16 +361,107 @@ class CalDAVClient:
             end = start + timedelta(days=7)
 
         events = self.get_events(start=start, end=end)
+        return self._free_slots_from_event_lists(
+            event_lists=[events],
+            start=start,
+            end=end,
+            slot_minutes=slot_minutes,
+            local_tz=self.local_tz,
+            working_hours=working_hours,
+            working_days=working_days,
+            localize=localize,
+        )
 
-        # Build list of busy periods. Skip all-day events (never block free/busy)
-        # and transparent events (RFC 5545 §3.8.2.7: TRANSP:TRANSPARENT means
-        # the event does not occupy the slot for free/busy purposes).
-        busy = [
-            (e.start, e.end)
-            for e in events
-            if not e.is_all_day and e.show_as == "busy"
-        ]
-        busy.sort(key=lambda x: x[0])
+    # ── v0.4.1: cross-account free/busy ─────────────────────────────────
+
+    @staticmethod
+    def free_busy_multi(
+        clients: list[CalDAVClient],
+        start: datetime | None = None,
+        end: datetime | None = None,
+        slot_minutes: int = 30,
+        working_hours: tuple[int, int] | None = None,
+        working_days: tuple[int, ...] = (0, 1, 2, 3, 4),
+        localize: bool = True,
+    ) -> list[dict[str, Any]]:
+        """Find slots free across *all* given CalDAV clients (read-only).
+
+        Each client fetches its own events; busy intervals are unioned across
+        calendars; working-hours + day constraints apply to the merged result.
+        """
+        if not clients:
+            raise ValueError("free_busy_multi requires at least one client")
+        if start is None:
+            start = datetime.now(timezone.utc)
+        if end is None:
+            end = start + timedelta(days=7)
+
+        event_lists = [c.get_events(start=start, end=end) for c in clients]
+        # Localize output to the first client's local_tz (typically the primary).
+        local_tz = clients[0].local_tz if localize else timezone.utc
+        return CalDAVClient._free_slots_from_event_lists(
+            event_lists=event_lists,
+            start=start,
+            end=end,
+            slot_minutes=slot_minutes,
+            local_tz=local_tz,
+            working_hours=working_hours,
+            working_days=working_days,
+            localize=localize,
+        )
+
+    @staticmethod
+    def _free_slots_from_event_lists(
+        event_lists: list[list[Event]],
+        start: datetime,
+        end: datetime,
+        slot_minutes: int,
+        local_tz,
+        working_hours: tuple[int, int] | None,
+        working_days: tuple[int, ...],
+        localize: bool = True,
+    ) -> list[dict[str, Any]]:
+        """Pure function: union busy intervals from multiple event lists → free slots.
+
+        Skips all-day events (never block free/busy) and transparent events
+        (RFC 5545 §3.8.2.7: TRANSP:TRANSPARENT doesn't occupy the slot).
+        Callable with a single-element list for single-account free/busy.
+        """
+        busy: list[tuple[datetime, datetime]] = []
+        for events in event_lists:
+            for e in events:
+                if not e.is_all_day and e.show_as == "busy":
+                    busy.append((e.start, e.end))
+        return CalDAVClient._compute_free_slots(
+            busy_intervals=busy,
+            start=start,
+            end=end,
+            slot_minutes=slot_minutes,
+            local_tz=local_tz,
+            working_hours=working_hours,
+            working_days=working_days,
+            localize=localize,
+        )
+
+    @staticmethod
+    def _compute_free_slots(
+        busy_intervals: list[tuple[datetime, datetime]],
+        start: datetime,
+        end: datetime,
+        slot_minutes: int,
+        local_tz,
+        working_hours: tuple[int, int] | None,
+        working_days: tuple[int, ...],
+        localize: bool = True,
+    ) -> list[dict[str, Any]]:
+        """Pure: busy intervals + constraints → free slots meeting min duration.
+
+        Merges overlapping busy intervals, finds gaps in [start, end],
+        optionally trims by working hours (per day in local_tz) and filters
+        to working_days. Output is emitted in local_tz when localize=True,
+        UTC otherwise.
+        """
+        busy = sorted(busy_intervals, key=lambda x: x[0])
 
         # Merge overlapping
         merged: list[tuple[datetime, datetime]] = []
@@ -391,7 +482,7 @@ class CalDAVClient:
             raw_gaps.append((current, end))
 
         # Split/trim gaps by working hours (local tz) and working days
-        tz = self.local_tz if localize else timezone.utc
+        tz = local_tz if localize else timezone.utc
         constrained: list[tuple[datetime, datetime]] = []
         if working_hours is None:
             constrained = raw_gaps
@@ -400,7 +491,6 @@ class CalDAVClient:
             for g_start, g_end in raw_gaps:
                 gs_local = g_start.astimezone(tz)
                 ge_local = g_end.astimezone(tz)
-                # Walk day-by-day
                 day = gs_local.date()
                 while day <= ge_local.date():
                     if day.weekday() in working_days:
@@ -416,8 +506,7 @@ class CalDAVClient:
                             constrained.append((slot_s, slot_e))
                     day += timedelta(days=1)
 
-        # Emit slots meeting min duration
-        out_tz = self.local_tz if localize else None
+        out_tz = local_tz if localize else None
         free: list[dict[str, Any]] = []
         for s_dt, e_dt in constrained:
             gap_minutes = int((e_dt - s_dt).total_seconds() / 60)
