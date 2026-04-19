@@ -15,9 +15,11 @@ async def test_email_sent_since_roundtrip(live_jmap, self_sent_email):
     )
 
     # The inbox copy arrives first via the self_sent_email fixture's poll;
-    # the Sent copy follows shortly. Poll briefly.
+    # the Sent copy follows shortly, but Fastmail's Email/query indexing
+    # against the Sent mailbox lags further than delivery to Inbox — match
+    # the fixture's 30s budget.
     found = None
-    for _ in range(15):
+    for _ in range(30):
         results = await live_jmap.list_sent(after=after, limit=20)
         for e in results:
             if e.subject == self_sent_email.subject:
@@ -28,7 +30,7 @@ async def test_email_sent_since_roundtrip(live_jmap, self_sent_email):
         await asyncio.sleep(1)
 
     assert found is not None, (
-        f"list_sent did not surface {self_sent_email.subject!r} within 15s"
+        f"list_sent did not surface {self_sent_email.subject!r} within 30s"
     )
     # Sanity: the sent copy is a distinct JMAP Email from the inbox copy.
     assert found.id != self_sent_email.id

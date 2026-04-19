@@ -1039,7 +1039,14 @@ class JMAPClient:
         if not identity_id:
             identity_id = await self._get_default_identity()
 
-        # Submit for delivery
+        # Resolve mailbox IDs for the atomic post-submission move. Per
+        # RFC 8621 §7.3, onSuccessUpdateEmail patches the Email as part of
+        # the same method call that submits it — without this, the draft
+        # stays stranded in Drafts and `email_sent_since` never sees it.
+        drafts_id = await self.get_mailbox_id("drafts")
+        sent_id = await self.get_mailbox_id("sent")
+
+        # Submit for delivery; on success, move draft → Sent and clear $draft.
         await self._call([
             [
                 "EmailSubmission/set",
@@ -1050,6 +1057,13 @@ class JMAPClient:
                             "identityId": identity_id,
                             "emailId": draft_id,
                         }
+                    },
+                    "onSuccessUpdateEmail": {
+                        "#send": {
+                            f"mailboxIds/{drafts_id}": None,
+                            f"mailboxIds/{sent_id}": True,
+                            "keywords/$draft": None,
+                        },
                     },
                 },
                 "0",
