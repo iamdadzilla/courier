@@ -375,6 +375,29 @@ TOOLS = [
         },
     ),
     Tool(
+        name="calendar_rsvp",
+        description=(
+            "Respond to a calendar invite. Updates PARTSTAT on the ATTENDEE "
+            "line matching this account's email. For recurring events, the "
+            "master is updated — per-occurrence RSVP is not yet supported."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "event_uid": {
+                    "type": "string",
+                    "description": "UID of the event to RSVP",
+                },
+                "response": {
+                    "type": "string",
+                    "enum": ["accepted", "tentative", "declined"],
+                    "description": "Response status",
+                },
+            },
+            "required": ["event_uid", "response"],
+        },
+    ),
+    Tool(
         name="email_mailboxes",
         description=(
             "List all mailboxes (folders/labels) with IDs, names, paths, roles, "
@@ -685,6 +708,18 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
                 show_as=arguments.get("show_as", "busy"),
             )
             return _text(event.summary_dict(local_tz=cal.local_tz))
+
+        elif name == "calendar_rsvp":
+            cal = _get_caldav()
+            ok = cal.rsvp(
+                event_uid=arguments["event_uid"],
+                response=arguments["response"],
+            )
+            return _text({
+                "ok": ok,
+                "event_uid": arguments["event_uid"],
+                "response": arguments["response"],
+            })
 
         elif name == "email_mailboxes":
             jmap = await _get_jmap()
