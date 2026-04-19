@@ -130,3 +130,74 @@ class TestApplyUpdateToIcal:
         ical = _ical()
         with pytest.raises(ValueError, match="unsupported field"):
             CalDAVClient._apply_update_to_ical(ical, weather="sunny")
+
+    # ── CRLF injection guards (fix #1) ───────────────────────────────
+
+    def test_rejects_crlf_in_summary(self):
+        ical = _ical()
+        with pytest.raises(ValueError, match="must not contain newlines"):
+            CalDAVClient._apply_update_to_ical(
+                ical, summary="Title\r\nX-EVIL:pwned",
+            )
+
+    def test_rejects_lf_in_summary(self):
+        ical = _ical()
+        with pytest.raises(ValueError, match="must not contain newlines"):
+            CalDAVClient._apply_update_to_ical(ical, summary="Title\ninjected")
+
+    def test_rejects_newline_in_location(self):
+        ical = _ical()
+        with pytest.raises(ValueError, match="must not contain newlines"):
+            CalDAVClient._apply_update_to_ical(ical, location="Room\n42")
+
+    def test_rejects_newline_in_description(self):
+        ical = _ical()
+        with pytest.raises(ValueError, match="must not contain newlines"):
+            CalDAVClient._apply_update_to_ical(ical, description="a\nb")
+
+    def test_rejects_newline_in_attendee(self):
+        ical = _ical()
+        with pytest.raises(ValueError, match="must not contain newlines"):
+            CalDAVClient._apply_update_to_ical(
+                ical, attendees=["ok@example.com", "bad\n@example.com"],
+            )
+
+    # ── DTSTART/DTEND type consistency (fix #2) ──────────────────────
+
+    def test_updating_only_start_to_date_when_end_is_datetime_raises(self):
+        ical = _ical(dtstart="20260501T140000Z", dtend="20260501T150000Z")
+        with pytest.raises(ValueError, match="must both be all-day or both be timed"):
+            CalDAVClient._apply_update_to_ical(ical, start=date(2026, 5, 1))
+
+    def test_updating_only_end_to_date_when_start_is_datetime_raises(self):
+        ical = _ical(dtstart="20260501T140000Z", dtend="20260501T150000Z")
+        with pytest.raises(ValueError, match="must both be all-day or both be timed"):
+            CalDAVClient._apply_update_to_ical(ical, end=date(2026, 5, 2))
+
+    def test_updating_only_start_to_datetime_when_end_is_date_raises(self):
+        all_day_ical = _ical().replace(
+            "DTSTART:20260501T140000Z", "DTSTART;VALUE=DATE:20260501",
+        ).replace("DTEND:20260501T150000Z", "DTEND;VALUE=DATE:20260502")
+        with pytest.raises(ValueError, match="must both be all-day or both be timed"):
+            CalDAVClient._apply_update_to_ical(
+                all_day_ical,
+                start=datetime(2026, 5, 1, 10, 0, tzinfo=timezone.utc),
+            )
+
+    def test_single_side_datetime_update_ok_when_end_is_datetime(self):
+        """Single-side update is fine when types already match."""
+        ical = _ical(dtstart="20260501T140000Z", dtend="20260501T150000Z")
+        out = CalDAVClient._apply_update_to_ical(
+            ical, start=datetime(2026, 5, 1, 16, 0, tzinfo=timezone.utc),
+        )
+        assert "DTSTART:20260501T160000Z" in out
+        assert "DTEND:20260501T150000Z" in out
+
+    def test_both_sides_date_update_ok(self):
+        """Both-at-once with date values preserved from earlier test — sanity."""
+        ical = _ical()
+        out = CalDAVClient._apply_update_to_ical(
+            ical, start=date(2026, 6, 10), end=date(2026, 6, 11),
+        )
+        assert "DTSTART;VALUE=DATE:20260610" in out
+        assert "DTEND;VALUE=DATE:20260611" in out

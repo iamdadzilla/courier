@@ -810,6 +810,21 @@ END:VCALENDAR"""
                 f"show_as must be 'busy' or 'free' (got {fields['show_as']!r})"
             )
 
+        # Reject CRLF in any user-controlled string — iCal uses line-oriented
+        # encoding, so an unescaped newline could inject arbitrary properties.
+        for _f in ("summary", "location", "description"):
+            _v = fields.get(_f)
+            if isinstance(_v, str) and ("\r" in _v or "\n" in _v):
+                raise ValueError(
+                    f"{_f!r} must not contain newlines (iCal injection risk)"
+                )
+        if "attendees" in fields:
+            for _addr in fields["attendees"]:
+                if "\r" in _addr or "\n" in _addr:
+                    raise ValueError(
+                        "attendee addresses must not contain newlines"
+                    )
+
         attendees_param = fields.get("attendees")  # None means "don't touch"
 
         lines = ical_text.split("\n")
@@ -849,4 +864,17 @@ END:VCALENDAR"""
             else:
                 out_lines.append(line)
 
-        return "\n".join(out_lines)
+        result = "\n".join(out_lines)
+
+        # Post-hoc consistency: DTSTART and DTEND must agree on timed/all-day.
+        # A single-side update that changes type would produce a malformed event
+        # (VALUE=DATE on one side, DATETIME on the other). Fail loudly.
+        has_date_start = "DTSTART;VALUE=DATE" in result
+        has_date_end = "DTEND;VALUE=DATE" in result
+        if has_date_start != has_date_end:
+            raise ValueError(
+                "DTSTART and DTEND must both be all-day or both be timed. "
+                "Update both start and end together when switching timing."
+            )
+
+        return result
