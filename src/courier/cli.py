@@ -568,7 +568,7 @@ async def cmd_reply(args):
 
 
 async def cmd_test_cleanup(args):
-    """Sweep stray E2E test artifacts (default prefix: '[courier-e2e') to Trash."""
+    """Sweep stray E2E + probe artifacts (default prefix: '[courier-') to Trash."""
     config = CourierConfig.load()
     account = config.get_account()
     async with JMAPClient(account) as jmap:
@@ -693,12 +693,12 @@ def main():
     # test-cleanup
     p = sub.add_parser(
         "test-cleanup",
-        help="Sweep stray E2E test artifacts ([courier-e2e*]) to Trash",
+        help="Sweep stray E2E + probe artifacts ([courier-*]) to Trash",
     )
     p.add_argument(
         "--prefix",
-        default="[courier-e2e",
-        help="Subject prefix to match (default: '[courier-e2e')",
+        default="[courier-",
+        help="Subject prefix to match (default: '[courier-')",
     )
     p.add_argument(
         "--dry-run",

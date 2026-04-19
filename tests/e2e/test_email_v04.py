@@ -74,12 +74,19 @@ async def test_email_thread_digest(live_jmap, self_sent_email):
     assert "E2E marker" not in reply_body
 
     # Cleanup: trash the reply's sent copy and its inbox copy (self-send).
-    # Find the inbox copy via subject (Re: <original>).
+    # Poll for the inbox copy — indexing lag can exceed a single search
+    # round-trip (observed up to ~20s on Fastmail for self-sends). Match the
+    # fixture's 30s budget so a slow Inbox copy doesn't leak into the account.
     inbox_id = await live_jmap.get_mailbox_id("inbox")
     reply_subject = "Re: " + self_sent_email.subject
-    inbox_copies = await live_jmap.search_emails(
-        subject=reply_subject, mailbox_id=inbox_id, limit=5,
-    )
+    inbox_copies: list = []
+    for _ in range(30):
+        inbox_copies = await live_jmap.search_emails(
+            subject=reply_subject, mailbox_id=inbox_id, limit=5,
+        )
+        if inbox_copies:
+            break
+        await asyncio.sleep(1)
     to_trash = [result["id"]] + [e.id for e in inbox_copies]
     try:
         await live_jmap.trash(to_trash)

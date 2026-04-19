@@ -900,14 +900,15 @@ class JMAPClient:
 
     async def test_cleanup(
         self,
-        prefix: str = "[courier-e2e",
+        prefix: str = "[courier-",
         dry_run: bool = False,
         limit: int = 500,
     ) -> dict[str, int]:
-        """Sweep E2E test artifacts matching a subject prefix to Trash.
+        """Sweep E2E test + probe artifacts matching a subject prefix to Trash.
 
-        Finds stray ``[courier-e2e*]`` messages left behind by E2E fixture
-        teardowns that timed out or crashed pre-yield, and moves them to
+        Finds stray ``[courier-*]`` messages left behind by E2E fixture
+        teardowns that timed out or crashed pre-yield (``[courier-e2e*]``) or
+        by ad-hoc probe scripts (``[courier-probe*]``), and moves them to
         Trash. Messages already in Trash are skipped. Safe to run anytime —
         the fixture's happy-path cleanup and this sweeper are idempotent.
 
