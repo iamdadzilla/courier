@@ -8,6 +8,7 @@ Usage:
     courier sent               Recently sent messages (last 7 days)
     courier digest <thread>    Quote-stripped, budgeted thread digest
     courier forward <id> <to>  Forward an email (draft by default)
+    courier rsvp <uid> <resp>  Respond to a calendar invite
     courier read <email_id>    Read a specific email
     courier today              Today's calendar
     courier week               This week's calendar
@@ -480,6 +481,18 @@ async def cmd_free(args):
         print(f"  {start}–{end}  ({s['duration_min']}min)")
 
 
+async def cmd_rsvp(args):
+    """Respond to a calendar invite."""
+    from .cal import CalDAVClient
+
+    config = CourierConfig.load()
+    account = config.get_account()
+    cal = CalDAVClient(account)
+    cal.connect()
+    cal.rsvp(event_uid=args.event_uid, response=args.response)
+    print(f"RSVP {args.response.upper()}: {args.event_uid}")
+
+
 async def cmd_status(args):
     """Show connection status."""
     config = CourierConfig.load()
@@ -649,6 +662,11 @@ def main():
     # week
     sub.add_parser("week", help="This week's calendar")
 
+    # rsvp
+    p = sub.add_parser("rsvp", help="Respond to a calendar invite")
+    p.add_argument("event_uid")
+    p.add_argument("response", choices=["accepted", "tentative", "declined"])
+
     # free
     p = sub.add_parser("free", help="Find free time slots")
     p.add_argument("-m", "--min-minutes", type=int, default=30)
@@ -727,6 +745,7 @@ def main():
         "today": cmd_today,
         "week": cmd_week,
         "free": cmd_free,
+        "rsvp": cmd_rsvp,
         "attachments": cmd_attachments,
         "download": cmd_download,
         "mailboxes": cmd_mailboxes,

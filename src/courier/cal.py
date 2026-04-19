@@ -523,6 +523,96 @@ END:VCALENDAR"""
         vevent = cal.save_event(ical)
         return self._parse_event(vevent, cal.name)
 
+    def rsvp(self, event_uid: str, response: str) -> bool:
+        """Respond to a calendar invite with ACCEPTED/TENTATIVE/DECLINED.
+
+        Locates the event by UID across all calendars, rewrites the
+        ``PARTSTAT`` parameter on the ``ATTENDEE`` line matching this
+        account's email, and saves the event back. For recurring events,
+        the master is updated — per-occurrence RSVP is v0.5 scope.
+
+        Returns ``True`` on success. Raises ``ValueError`` if ``response``
+        is not one of the three valid values, if the UID is not found,
+        or if no ``ATTENDEE`` line matches the account email.
+        """
+        partstat = response.upper()
+        if partstat not in ("ACCEPTED", "TENTATIVE", "DECLINED"):
+            raise ValueError(
+                "response must be accepted/tentative/declined "
+                f"(got {response!r})"
+            )
+
+        self._ensure_connected()
+        for cal in self._calendars:
+            try:
+                event = cal.event_by_uid(event_uid)
+            except Exception:
+                continue
+            new_ical = self._update_partstat(
+                event.data, self.account.username, partstat,
+            )
+            event.data = new_ical
+            event.save()
+            return True
+
+        raise ValueError(f"Event not found: UID={event_uid}")
+
+    @staticmethod
+    def _update_partstat(ical_text: str, email: str, partstat: str) -> str:
+        """Rewrite ``PARTSTAT`` on the ATTENDEE line matching ``email``.
+
+        Pure string transform — testable without network. Case-insensitive
+        email match. If the attendee has no existing ``PARTSTAT`` parameter,
+        one is appended. Other ATTENDEE lines (and all non-ATTENDEE content)
+        are preserved verbatim.
+
+        Raises ``ValueError`` if no ATTENDEE line references ``email``.
+
+        Limitation: does not unfold RFC 5545 §3.1 long-line continuations.
+        If a real payload in the wild contains folded ATTENDEE lines we'll
+        handle it then — better to fail loudly than paper over it.
+        """
+        mailto_token = f"mailto:{email.lower()}"
+        lines = ical_text.split("\n")
+        matched = False
+        for i, line in enumerate(lines):
+            # iCal lines use CRLF; preserve the trailing \r if present
+            had_cr = line.endswith("\r")
+            stripped = line.rstrip("\r")
+            if not stripped.startswith("ATTENDEE"):
+                continue
+            if mailto_token not in stripped.lower():
+                continue
+            if ":" not in stripped:
+                continue  # malformed — skip defensively
+            prop_with_params, _, uri = stripped.partition(":")
+            parts = prop_with_params.split(";")
+            # parts[0] == "ATTENDEE"; parts[1:] are the parameters
+            new_params: list[str] = []
+            found_partstat = False
+            for param in parts[1:]:
+                if param.upper().startswith("PARTSTAT="):
+                    new_params.append(f"PARTSTAT={partstat}")
+                    found_partstat = True
+                else:
+                    new_params.append(param)
+            if not found_partstat:
+                new_params.append(f"PARTSTAT={partstat}")
+            new_prop = parts[0]
+            if new_params:
+                new_prop += ";" + ";".join(new_params)
+            new_line = f"{new_prop}:{uri}"
+            if had_cr:
+                new_line += "\r"
+            lines[i] = new_line
+            matched = True
+
+        if not matched:
+            raise ValueError(
+                f"no ATTENDEE line matches {email!r} in the event iCal"
+            )
+        return "\n".join(lines)
+
     def delete_event(self, uid: str) -> bool:
         """Delete an event by UID."""
         self._ensure_connected()
