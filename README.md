@@ -61,8 +61,10 @@ Available tools:
 | `email_inbox` | Triaged inbox (urgent → bulk) |
 | `email_new` | New emails since last check (watermark-based) |
 | `email_search` | Flexible email search |
+| `email_sent_since` | Recent sent messages (queries Sent mailbox directly) |
 | `email_read` | Read full email by ID |
 | `email_thread` | Get full thread |
+| `email_thread_digest` | Quote-stripped, token-budgeted thread payload |
 | `email_archive` | Archive emails (batch) |
 | `email_trash` | Trash emails (batch) |
 | `email_mark_read` | Mark read (batch) |
@@ -72,11 +74,13 @@ Available tools:
 | `email_move` | Move emails to a folder (by ID, name, or path) |
 | `email_label` | Add/remove labels without touching other memberships |
 | `email_reply` | Threaded reply (In-Reply-To + References); draft or send |
+| `email_forward` | Forward an email, re-attaches original as `.eml`; draft or send |
 | `calendar_today` | Today's events |
 | `calendar_week` | This week's events |
 | `calendar_events` | Events in date range |
 | `calendar_free` | Find free time slots |
 | `calendar_create` | Create event |
+| `calendar_rsvp` | Respond to an invite (accepted / tentative / declined) |
 | `courier_status` | Connection & watermark status |
 
 ## Customizing Triage Rules

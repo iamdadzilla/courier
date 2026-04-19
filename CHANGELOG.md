@@ -3,6 +3,67 @@
 All notable changes to Courier are documented here. Format loosely based on
 [Keep a Changelog](https://keepachangelog.com/); versioning follows SemVer.
 
+## [0.4.0] — 2026-04-19
+
+The "Agent-Shape Depth" release — four new tools that collapse the most
+common multi-call patterns into first-class MCP primitives, plus one
+long-standing send-path bug fix. The morning sweep drops from ~8 tool
+calls to ~3. Ships PRs A + B of the v0.4 plan; `calendar_free_both`
+(cross-account free/busy) remains in the v0.4.1 backlog pending delegate
+credentials.
+
+### Added
+- **`email_sent_since(after, limit)`** — dedicated sent-mail primitive
+  that queries the Sent mailbox directly via JMAP. Replaces the brittle
+  `email_search(from=me, after=...)` chain the sweep skill used — the
+  old pattern did a full-text search across indexed received mail and
+  frequently missed recent sends.
+- **`email_thread_digest(thread_id, max_tokens)`** — compact,
+  quote-stripped thread payload trimmed to a token budget. Strips three
+  quote patterns: Outlook `-----Original Message-----`, Gmail "On
+  &lt;date&gt;, &lt;sender&gt; wrote:" attributions, and bare trailing
+  `>`-prefixed blocks. Returns `truncated=True` when the thread exceeds
+  the budget.
+- **`email_forward(email_id, to, body, include_original=True, send=False)`**
+  — the missing write verb. Downloads the original's raw RFC 5322 MIME
+  via `Email.blobId` (RFC 8621 §4.1.1) and re-attaches it as a
+  `message/rfc822` `.eml`. Draft by default, matching `email_reply`
+  semantics.
+- **`calendar_rsvp(event_uid, response)`** — respond to an invite with
+  `accepted` / `tentative` / `declined`. Updates `PARTSTAT` on the
+  `ATTENDEE` line matching this account's email. Closes the loop
+  started by v0.2's `has_calendar_invite` detection.
+- **`Email.blob_id`** — new field on the dataclass exposing the
+  raw-MIME reference so callers don't need a second `Email/get`.
+- CLI verbs for every new tool: `courier sent`, `courier digest`,
+  `courier forward`, `courier rsvp`.
+
+### Fixed
+- **`send_email` was stranding every submitted draft in Drafts** with
+  `$draft` keyword intact. Fastmail's webmail sets
+  `onSuccessUpdateEmail` on `EmailSubmission/set` so the draft
+  atomically moves into Sent and loses `$draft` — we weren't. Every
+  Courier-originated email (via `email_send`, `email_reply`,
+  `email_forward`) had been silently leaking into Drafts since v0.2.
+  Exposed by `email_sent_since`: the new tool correctly listed the
+  Sent mailbox, and expected Courier-originated messages to appear
+  there. They didn't, because they weren't actually in Sent. Fix per
+  RFC 8621 §7.3: atomic — if submission fails the Email is untouched.
+
+### Changed
+- **`test_cleanup` default prefix widened** from `[courier-e2e` to
+  `[courier-` — now sweeps ad-hoc probe artifacts (`[courier-probe*]`)
+  alongside fixture leaks. All existing E2E test subjects already
+  start `[courier-e2e` which is a substring of the new default, so no
+  test breakage.
+
+### Scope notes
+- Recurring-event RSVP updates the master only; per-occurrence RSVP
+  and iTIP `REPLY` generation are v0.5 scope.
+- `email_forward` does not unfold RFC 5545 §3.1 long-line
+  continuations in attendee lines. Fails loudly if encountered — no
+  silent partial unfold.
+
 ## [0.3.3] — 2026-04-17
 
 ### Added
