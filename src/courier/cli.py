@@ -577,6 +577,71 @@ async def cmd_free_both(args):
         print(f"  {start_s}–{end_s}  ({s['duration_min']}min)")
 
 
+async def cmd_update(args):
+    """Update fields on an existing event (v0.5)."""
+    from datetime import date as _date
+    from datetime import datetime as _datetime
+
+    from .cal import CalDAVClient
+
+    config = CourierConfig.load()
+    account = config.get_account()
+    cal = CalDAVClient(account)
+    cal.connect()
+
+    updates = {}
+    if args.summary is not None:
+        updates["summary"] = args.summary
+    if args.location is not None:
+        updates["location"] = args.location
+    if args.description is not None:
+        updates["description"] = args.description
+    if args.show_as is not None:
+        updates["show_as"] = args.show_as
+    if args.start is not None:
+        updates["start"] = (
+            _date.fromisoformat(args.start) if "T" not in args.start
+            else _datetime.fromisoformat(args.start)
+        )
+    if args.end is not None:
+        updates["end"] = (
+            _date.fromisoformat(args.end) if "T" not in args.end
+            else _datetime.fromisoformat(args.end)
+        )
+    if args.attendees:
+        updates["attendees"] = args.attendees
+
+    if not updates:
+        print("No fields to update. Pass --summary, --start, --end, etc.")
+        return
+
+    event = cal.update_event(args.event_uid, **updates)
+    print(f"Updated: {event.summary} ({event.uid})")
+
+
+async def cmd_delete(args):
+    """Delete an event by UID (v0.5)."""
+    from .cal import CalDAVClient
+
+    config = CourierConfig.load()
+    account = config.get_account()
+    cal = CalDAVClient(account)
+    cal.connect()
+
+    if not args.yes:
+        resp = input(f"Delete event {args.event_uid!r}? [y/N] ").strip().lower()
+        if resp not in ("y", "yes"):
+            print("Aborted.")
+            return
+
+    ok = cal.delete_event(args.event_uid)
+    if ok:
+        print(f"Deleted: {args.event_uid}")
+    else:
+        print(f"Event not found: {args.event_uid}")
+        sys.exit(1)
+
+
 async def cmd_rsvp(args):
     """Respond to a calendar invite."""
     from .cal import CalDAVClient
@@ -768,6 +833,23 @@ def main():
     p.add_argument("event_uid")
     p.add_argument("response", choices=["accepted", "tentative", "declined"])
 
+    # update (v0.5)
+    p = sub.add_parser("update", help="Update fields on an existing event")
+    p.add_argument("event_uid")
+    p.add_argument("--summary")
+    p.add_argument("--start", help="ISO 8601 datetime or YYYY-MM-DD for all-day")
+    p.add_argument("--end")
+    p.add_argument("--location")
+    p.add_argument("--description")
+    p.add_argument("--show-as", dest="show_as", choices=["busy", "free"])
+    p.add_argument("--attendees", nargs="+", help="Replaces attendee set")
+
+    # delete (v0.5)
+    p = sub.add_parser("delete", help="Delete an event by UID")
+    p.add_argument("event_uid")
+    p.add_argument("-y", "--yes", action="store_true",
+                   help="Skip confirmation prompt")
+
     # free
     p = sub.add_parser("free", help="Find free time slots")
     p.add_argument("-m", "--min-minutes", type=int, default=30)
@@ -868,6 +950,8 @@ def main():
         "free": cmd_free,
         "free-both": cmd_free_both,
         "rsvp": cmd_rsvp,
+        "update": cmd_update,
+        "delete": cmd_delete,
         "attachments": cmd_attachments,
         "download": cmd_download,
         "mailboxes": cmd_mailboxes,

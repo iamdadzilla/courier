@@ -702,14 +702,151 @@ END:VCALENDAR"""
             )
         return "\n".join(lines)
 
-    def delete_event(self, uid: str) -> bool:
-        """Delete an event by UID."""
+    def _find_event_by_uid(self, uid: str):
+        """Return ``(calendar, event)`` for a UID, or ``None`` if not found.
+
+        Probes every connected calendar; ignores per-calendar lookup errors
+        (missing UID in a calendar is expected, not exceptional).
+        """
         self._ensure_connected()
         for cal in self._calendars:
             try:
                 event = cal.event_by_uid(uid)
-                event.delete()
-                return True
             except Exception:
                 continue
-        return False
+            return (cal, event)
+        return None
+
+    def delete_event(self, uid: str) -> bool:
+        """Delete an event by UID. Returns ``False`` if UID not found."""
+        found = self._find_event_by_uid(uid)
+        if not found:
+            return False
+        _cal, event = found
+        event.delete()
+        return True
+
+    def update_event(self, uid: str, **fields: Any) -> Event:
+        """Update fields on an existing event. Returns the refetched Event.
+
+        See ``_apply_update_to_ical`` for the list of supported fields.
+
+        Recurring events: updates the master VEVENT only. If the stored
+        event contains ``RRULE`` or ``RECURRENCE-ID``, a ``UserWarning`` is
+        emitted — per-occurrence edits are v0.5.2 scope.
+
+        Raises ``ValueError`` if the UID is not found on any connected
+        calendar, or if any of ``fields`` is unsupported / invalid.
+        """
+        found = self._find_event_by_uid(uid)
+        if not found:
+            raise ValueError(f"Event not found: UID={uid}")
+        cal, event = found
+
+        if "RRULE:" in event.data or "RECURRENCE-ID" in event.data:
+            import warnings
+            warnings.warn(
+                f"Event {uid} is recurring — update_event applies to the "
+                "master only. Per-occurrence editing is v0.5.2 scope.",
+                UserWarning,
+                stacklevel=2,
+            )
+
+        new_ical = self._apply_update_to_ical(event.data, **fields)
+        event.data = new_ical
+        event.save()
+
+        refetched = cal.event_by_uid(uid)
+        return self._parse_event(refetched, cal.name)
+
+    # ── v0.5: calendar_update ───────────────────────────────────────────
+
+    @staticmethod
+    def _format_dt_line(prop: str, value: date | datetime) -> str:
+        """Format a DTSTART/DTEND iCal line.
+
+        Datetime → ``PROP:YYYYMMDDTHHMMSSZ`` (UTC).
+        Date (not datetime) → ``PROP;VALUE=DATE:YYYYMMDD`` per RFC 5545 §3.6.1.
+        """
+        if isinstance(value, datetime):
+            return f"{prop}:{value.strftime('%Y%m%dT%H%M%SZ')}"
+        if isinstance(value, date):
+            return f"{prop};VALUE=DATE:{value.strftime('%Y%m%d')}"
+        raise TypeError(
+            f"{prop} expects datetime or date (got {type(value).__name__})"
+        )
+
+    @staticmethod
+    def _apply_update_to_ical(ical_text: str, **fields: Any) -> str:
+        """Rewrite VEVENT property lines per the given field overrides.
+
+        Pure string transform — testable without network. Mirrors the
+        line-preserving approach of ``_update_partstat``.
+
+        Supported fields:
+          ``summary``, ``location``, ``description`` (strings)
+          ``show_as`` — ``"busy"`` → TRANSP:OPAQUE, ``"free"`` → TRANSP:TRANSPARENT
+          ``start``, ``end`` — ``datetime`` (timed) or ``date`` (all-day)
+          ``attendees`` — ``list[str]`` of email addresses; replaces existing set
+
+        Unsupported fields or invalid ``show_as`` raise ``ValueError``.
+
+        Limitation: does not unfold RFC 5545 §3.1 long-line continuations.
+        If a real payload has folded property lines we'll handle it then —
+        fail loudly beats paper-over.
+        """
+        supported = {
+            "summary", "location", "description",
+            "show_as", "start", "end", "attendees",
+        }
+        unknown = set(fields) - supported
+        if unknown:
+            raise ValueError(
+                f"unsupported field(s): {sorted(unknown)}. "
+                f"Supported: {sorted(supported)}"
+            )
+        if "show_as" in fields and fields["show_as"] not in ("busy", "free"):
+            raise ValueError(
+                f"show_as must be 'busy' or 'free' (got {fields['show_as']!r})"
+            )
+
+        attendees_param = fields.get("attendees")  # None means "don't touch"
+
+        lines = ical_text.split("\n")
+        out_lines: list[str] = []
+
+        for line in lines:
+            had_cr = line.endswith("\r")
+            s = line.rstrip("\r")
+
+            # Drop existing ATTENDEE lines when replacing the attendee set.
+            if attendees_param is not None and s.startswith("ATTENDEE"):
+                continue
+
+            # Just before END:VEVENT, inject the new ATTENDEE set.
+            if attendees_param is not None and s == "END:VEVENT":
+                for addr in attendees_param:
+                    new_att = f"ATTENDEE;RSVP=TRUE:mailto:{addr}"
+                    out_lines.append(new_att + ("\r" if had_cr else ""))
+
+            replaced: str | None = None
+            if s.startswith("SUMMARY:") and "summary" in fields:
+                replaced = f"SUMMARY:{fields['summary']}"
+            elif s.startswith("LOCATION:") and "location" in fields:
+                replaced = f"LOCATION:{fields['location']}"
+            elif s.startswith("DESCRIPTION:") and "description" in fields:
+                replaced = f"DESCRIPTION:{fields['description']}"
+            elif s.startswith("TRANSP:") and "show_as" in fields:
+                val = "TRANSPARENT" if fields["show_as"] == "free" else "OPAQUE"
+                replaced = f"TRANSP:{val}"
+            elif (s.startswith("DTSTART:") or s.startswith("DTSTART;")) and "start" in fields:
+                replaced = CalDAVClient._format_dt_line("DTSTART", fields["start"])
+            elif (s.startswith("DTEND:") or s.startswith("DTEND;")) and "end" in fields:
+                replaced = CalDAVClient._format_dt_line("DTEND", fields["end"])
+
+            if replaced is not None:
+                out_lines.append(replaced + ("\r" if had_cr else ""))
+            else:
+                out_lines.append(line)
+
+        return "\n".join(out_lines)
