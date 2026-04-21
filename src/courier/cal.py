@@ -618,11 +618,18 @@ END:VCALENDAR"""
         Locates the event by UID across all calendars, rewrites the
         ``PARTSTAT`` parameter on the ``ATTENDEE`` line matching this
         account's email, and saves the event back. For recurring events,
-        the master is updated — per-occurrence RSVP is v0.5 scope.
+        the master is updated — per-occurrence RSVP is v0.5.2 scope.
 
         Returns ``True`` on success. Raises ``ValueError`` if ``response``
         is not one of the three valid values, if the UID is not found,
         or if no ``ATTENDEE`` line matches the account email.
+
+        **Known limitation (2026-04-21):** Fastmail does NOT auto-send an
+        iTIP REPLY email to the organizer when PARTSTAT changes via CalDAV.
+        This method updates the calendar entry only. The organizer will
+        not see your response until either (a) v0.5.2's REPLY generator
+        lands, or (b) you manually follow up via email. See
+        ``tests/e2e/test_itip_reply_probe.py`` for the regression signal.
         """
         partstat = response.upper()
         if partstat not in ("ACCEPTED", "TENTATIVE", "DECLINED"):
@@ -725,6 +732,83 @@ END:VCALENDAR"""
         _cal, event = found
         event.delete()
         return True
+
+    def move_event(self, uid: str, target_calendar_name: str) -> Event:
+        """Move an event to a different calendar on the primary account.
+
+        Finds the event by UID, saves its iCal into the target calendar,
+        then deletes it from the source. Non-atomic: if the delete fails
+        after the save succeeds, the event exists in both calendars; the
+        caller is told explicitly so they can clean up manually.
+
+        No-op when target matches the source (by URL). Returns the refetched
+        ``Event`` from the target calendar.
+
+        Raises ``ValueError`` if the UID isn't found on any connected
+        calendar, or if ``target_calendar_name`` doesn't match any calendar's
+        ``name``. Raises ``RuntimeError`` on partial-failure (saved to target
+        but couldn't delete source) — message names both calendars and tells
+        the caller what to clean up.
+        """
+        found = self._find_event_by_uid(uid)
+        if not found:
+            raise ValueError(f"Event not found: UID={uid}")
+        source_cal, event = found
+
+        target_cal = None
+        for c in self._calendars:
+            if c.name == target_calendar_name:
+                target_cal = c
+                break
+        if target_cal is None:
+            known = [c.name for c in self._calendars]
+            raise ValueError(
+                f"Target calendar not found: {target_calendar_name!r}. "
+                f"Known calendars: {known}"
+            )
+
+        # No-op when target is the same calendar as source (URL compare).
+        if str(source_cal.url) == str(target_cal.url):
+            refetched = source_cal.event_by_uid(uid)
+            return self._parse_event(refetched, source_cal.name)
+
+        # Delete-then-save, not save-then-delete. Fastmail's CalDAV enforces
+        # UID-uniqueness across calendars per user, so attempting to PUT an
+        # event whose UID already exists in another calendar returns 403.
+        # Save the iCal first so we can restore on rollback if the target
+        # save fails.
+        original_ical = event.data
+        try:
+            event.delete()
+        except Exception as exc:
+            raise RuntimeError(
+                f"Failed to remove event {uid} from source "
+                f"{source_cal.name!r} before moving: {exc}. "
+                "No changes made."
+            ) from exc
+
+        try:
+            target_cal.save_event(original_ical)
+        except Exception as save_exc:
+            # Rollback: restore to source so we don't lose the event.
+            try:
+                source_cal.save_event(original_ical)
+            except Exception as restore_exc:
+                raise RuntimeError(
+                    f"Event {uid} LOST: deleted from source "
+                    f"{source_cal.name!r} and save to target "
+                    f"{target_calendar_name!r} failed ({save_exc!r}); "
+                    f"restore to source also failed ({restore_exc!r}). "
+                    "Recreate the event manually in Fastmail web."
+                ) from save_exc
+            raise RuntimeError(
+                f"Failed to save event {uid} to target "
+                f"{target_calendar_name!r}: {save_exc!r}. Source "
+                f"{source_cal.name!r} has been restored."
+            ) from save_exc
+
+        refetched = target_cal.event_by_uid(uid)
+        return self._parse_event(refetched, target_cal.name)
 
     def update_event(self, uid: str, **fields: Any) -> Event:
         """Update fields on an existing event. Returns the refetched Event.

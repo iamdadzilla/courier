@@ -485,6 +485,33 @@ TOOLS = [
         },
     ),
     Tool(
+        name="calendar_move",
+        description=(
+            "Move an event to a different calendar on the primary account. "
+            "Non-atomic under the hood (CalDAV has no native move) — if the "
+            "delete from the source fails after the save to target succeeds, "
+            "the tool raises with explicit guidance. Event UID is preserved."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "event_uid": {
+                    "type": "string",
+                    "description": "UID of the event to move",
+                },
+                "target_calendar": {
+                    "type": "string",
+                    "description": (
+                        "Exact calendar name to move the event to (e.g. "
+                        "'Hi-Team', 'Courier Tests'). Must match a calendar "
+                        "on the primary account."
+                    ),
+                },
+            },
+            "required": ["event_uid", "target_calendar"],
+        },
+    ),
+    Tool(
         name="calendar_delete",
         description="Delete an event by UID. Fails if UID not found on any connected calendar.",
         inputSchema={
@@ -503,7 +530,10 @@ TOOLS = [
         description=(
             "Respond to a calendar invite. Updates PARTSTAT on the ATTENDEE "
             "line matching this account's email. For recurring events, the "
-            "master is updated — per-occurrence RSVP is not yet supported."
+            "master is updated — per-occurrence RSVP is not yet supported. "
+            "Note: Fastmail does NOT auto-send an iTIP REPLY email to the "
+            "organizer on PARTSTAT change. If the organizer needs to know "
+            "you responded, follow up with an explicit email via email_send."
         ),
         inputSchema={
             "type": "object",
@@ -876,6 +906,14 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
                     else:
                         updates[k] = datetime.fromisoformat(raw)
             event = cal.update_event(arguments["event_uid"], **updates)
+            return _text(event.summary_dict(local_tz=cal.local_tz))
+
+        elif name == "calendar_move":
+            cal = _get_caldav()
+            event = cal.move_event(
+                arguments["event_uid"],
+                target_calendar_name=arguments["target_calendar"],
+            )
             return _text(event.summary_dict(local_tz=cal.local_tz))
 
         elif name == "calendar_delete":
