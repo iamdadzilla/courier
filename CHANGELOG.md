@@ -3,6 +3,68 @@
 All notable changes to Courier are documented here. Format loosely based on
 [Keep a Changelog](https://keepachangelog.com/); versioning follows SemVer.
 
+## [0.5.0] — 2026-04-21
+
+The **"Retire Fantastical"** release. Courier is now a full-surface CalDAV
+client — Jim's Fantastical MCP can come out of the tool policy for day-to-day
+work with no capability regression. Ships PRs A + B + C + D of the v0.5 plan.
+
+### Added
+
+- **`calendar_update(event_uid, summary=?, start=?, end=?, location=?, description=?, attendees=?, show_as=?)`** —
+  update any subset of fields on an existing event. Bare-date strings on
+  `start`/`end` switch to VALUE=DATE (all-day); datetimes emit UTC Z form.
+  Recurring events emit a `UserWarning` and the master is updated (per-occurrence
+  editing is v0.5.2 scope). Guards against iCal injection (rejects CRLF in string
+  fields) and mixed DTSTART/DTEND timing.
+- **`calendar_delete(event_uid)`** — delete by UID. MCP-level failure is loud
+  (`ValueError` on unknown UID); the underlying `CalDAVClient.delete_event`
+  returns `False` for callers that want graceful semantics.
+- **`calendar_move(event_uid, target_calendar)`** — move an event between
+  calendars on the primary account. Non-atomic under the hood (CalDAV has no
+  MOVE verb); delete-then-save with rollback. Save-first would hit Fastmail's
+  cross-calendar UID-uniqueness check and 403.
+- **`courier roadmap [--output PATH]`** CLI verb — renders the feature roadmap
+  from `CHANGELOG.md` + `docs/roadmap-planned.yaml` + `server.py` TOOLS +
+  `pyproject.toml`. Pure Python, no network.
+- **`docs/roadmap-planned.yaml`** — new editorial source for planned rows
+  and release themes. Shipped rows still come from `CHANGELOG.md`.
+- **`.github/workflows/roadmap.yml`** — auto-regenerates `docs/ROADMAP.md`
+  on push-to-main whose paths touch CHANGELOG, server.py, the yaml, or
+  pyproject. Writes and commits back with `[skip ci]`; bot-actor guard prevents
+  recursion.
+- **`scripts/launchd/` + install/uninstall scripts** — per-machine bridge that
+  polls the repo every 15 minutes and copies `docs/ROADMAP.md` into the Obsidian
+  vault's `Tech/Courier/courier-roadmap.md`. Template-based; installed with
+  `scripts/install-roadmap-sync.sh`.
+- CLI verbs for each new tool: `courier update`, `courier delete`, `courier
+  move-event`, `courier roadmap`.
+
+### Probed (no code change — captured as regression signal)
+
+- **Fastmail CalDAV does NOT auto-send iTIP REPLY** on PARTSTAT change. Verified
+  by `tests/e2e/test_itip_reply_probe.py` — `calendar_rsvp` updates the calendar
+  only; the organizer is not notified. Phase C.2 (Courier-built REPLY generator)
+  is deferred to v0.5.2. `rsvp()` docstring and the `calendar_rsvp` MCP tool
+  description now surface this limitation to agents. If Fastmail ever starts
+  auto-sending, the regression test flips and Phase C.2 becomes removable.
+
+### Changed
+
+- `CalDAVClient.delete_event` refactored onto a shared `_find_event_by_uid`
+  helper — reused by `update_event`, `move_event`, and the existing `rsvp`.
+
+### Scope notes
+
+- Per-occurrence recurrence editing (`RECURRENCE-ID` overrides) is an explicit
+  non-goal for v0.5 — deferred to v0.5.2. Recurring events still update the
+  master only, with a warning.
+- Delegate calendars remain read-only. Cross-account writes (e.g., `calendar_move`
+  to a delegate calendar) are a legitimate future feature but require the
+  delegate app-password scope to cover writes — out of v0.5.
+- Phase C.2 (iTIP REPLY generator) and HTML email body support (v0.5.1) are the
+  two known leftovers from this release arc, both tracked in `docs/roadmap-planned.yaml`.
+
 ## [0.4.1] — 2026-04-19
 
 Closes PR C of the v0.4 plan: cross-account free/busy (Jim + Richard,
