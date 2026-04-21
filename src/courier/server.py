@@ -448,6 +448,57 @@ TOOLS = [
         },
     ),
     Tool(
+        name="calendar_update",
+        description=(
+            "Update fields on an existing event. Supported fields: summary, "
+            "start, end, location, description, attendees, show_as. "
+            "Omitted fields are left unchanged. For recurring events, updates "
+            "the master VEVENT only — per-occurrence editing is v0.5.2 scope."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "event_uid": {
+                    "type": "string",
+                    "description": "UID of the event to update",
+                },
+                "summary": {"type": "string"},
+                "start": {
+                    "type": "string",
+                    "description": "ISO 8601 datetime or bare date (YYYY-MM-DD for all-day)",
+                },
+                "end": {"type": "string"},
+                "location": {"type": "string"},
+                "description": {"type": "string"},
+                "attendees": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Replaces existing attendee set",
+                },
+                "show_as": {
+                    "type": "string",
+                    "enum": ["busy", "free"],
+                    "description": "TRANSP:OPAQUE (busy) or TRANSP:TRANSPARENT (free)",
+                },
+            },
+            "required": ["event_uid"],
+        },
+    ),
+    Tool(
+        name="calendar_delete",
+        description="Delete an event by UID. Fails if UID not found on any connected calendar.",
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "event_uid": {
+                    "type": "string",
+                    "description": "UID of the event to delete",
+                },
+            },
+            "required": ["event_uid"],
+        },
+    ),
+    Tool(
         name="calendar_rsvp",
         description=(
             "Respond to a calendar invite. Updates PARTSTAT on the ATTENDEE "
@@ -807,6 +858,34 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
                 show_as=arguments.get("show_as", "busy"),
             )
             return _text(event.summary_dict(local_tz=cal.local_tz))
+
+        elif name == "calendar_update":
+            cal = _get_caldav()
+            updates: dict[str, Any] = {}
+            for k in ("summary", "location", "description", "show_as"):
+                if k in arguments:
+                    updates[k] = arguments[k]
+            if "attendees" in arguments:
+                updates["attendees"] = _ensure_list(arguments["attendees"])
+            # start/end: sniff bare-date for all-day (same as calendar_create)
+            for k in ("start", "end"):
+                if k in arguments:
+                    raw = arguments[k]
+                    if "T" not in raw:
+                        updates[k] = date.fromisoformat(raw)
+                    else:
+                        updates[k] = datetime.fromisoformat(raw)
+            event = cal.update_event(arguments["event_uid"], **updates)
+            return _text(event.summary_dict(local_tz=cal.local_tz))
+
+        elif name == "calendar_delete":
+            cal = _get_caldav()
+            ok = cal.delete_event(arguments["event_uid"])
+            if not ok:
+                raise ValueError(
+                    f"Event not found: UID={arguments['event_uid']}"
+                )
+            return _text({"ok": True, "event_uid": arguments["event_uid"]})
 
         elif name == "calendar_rsvp":
             cal = _get_caldav()
