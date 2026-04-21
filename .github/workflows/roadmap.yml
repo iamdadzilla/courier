@@ -1,0 +1,56 @@
+name: Regenerate roadmap
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - CHANGELOG.md
+      - src/courier/server.py
+      - docs/roadmap-planned.yaml
+      - pyproject.toml
+
+  # Manual trigger for bootstrap + ad-hoc regeneration.
+  workflow_dispatch:
+
+# The job commits docs/ROADMAP.md back. Avoid recursive triggers.
+concurrency:
+  group: roadmap-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  regenerate:
+    # Skip re-runs caused by the bot's own commit.
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Courier (editable)
+        run: pip install -e .
+
+      - name: Render roadmap
+        run: courier roadmap --output docs/ROADMAP.md
+
+      - name: Commit if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git diff --quiet docs/ROADMAP.md; then
+            echo "No roadmap changes."
+            exit 0
+          fi
+          git add docs/ROADMAP.md
+          git commit -m "docs: auto-regenerate ROADMAP.md [skip ci]"
+          git push

@@ -1,0 +1,89 @@
+# docs/roadmap-planned.yaml
+# ──────────────────────────────────────────────────────────────────
+# Editorial source for the "Planned" rows of the Courier roadmap.
+# Shipped rows come from CHANGELOG.md; bugs from gh issues; this
+# file captures intent that isn't yet in either place.
+#
+# When a feature ships, add it to CHANGELOG.md and it'll auto-appear
+# as Shipped in the rendered roadmap. Optionally remove the row
+# here for cleanliness (not required — the renderer drops duplicates).
+# ──────────────────────────────────────────────────────────────────
+
+releases:
+  v0.5:
+    target: 2026-05-08
+    theme: Retire Fantastical
+    features:
+      - tool: calendar_update
+        area: calendar
+        notes: Update existing event fields (summary, start, end, location, description, attendees, show_as)
+      - tool: calendar_delete
+        area: calendar
+      - tool: calendar_move
+        area: calendar
+        notes: Move event across calendars on the primary account
+      - tool: courier_roadmap
+        area: infra
+        notes: Auto-regenerate Tech/Courier/courier-roadmap.md via GH Action + launchd bridge
+      - area: calendar
+        label: iTIP REPLY probe
+        notes: Probe documented Fastmail doesn't auto-send; Phase C.2 (Courier-built REPLY) deferred
+
+  v0.5.1:
+    target: TBD post-v0.5
+    theme: HTML email body support
+    features:
+      - area: email
+        label: content_type="text/html" on all four write tools
+        notes: email_send / email_reply / email_forward / email_draft with auto-generated plain-text fallback
+        issue: 12
+
+  v0.5.2:
+    target: TBD
+    theme: Recurrence + iTIP follow-ups
+    features:
+      - area: calendar
+        label: Per-occurrence recurrence editing (RECURRENCE-ID overrides)
+      - area: calendar
+        label: iTIP REPLY generator (Phase C.2) — build + send REPLY to organizer on RSVP
+
+  v0.6:
+    target: 2026-05-15
+    theme: Reliability / CI
+    features:
+      - area: infra
+        label: Fake JMAP harness + replay mode
+      - area: infra
+        label: Exponential backoff on JMAP/CalDAV network errors
+
+  v0.7:
+    target: 2026-05-22
+    theme: Docs / first-run polish
+    features:
+      - area: infra
+        label: mkdocs documentation site
+      - area: infra
+        label: courier setup UX improvements
+
+  v1.0:
+    target: 2026-05-29
+    theme: Public announcement
+    features:
+      - area: infra
+        label: HN Show + blog post ("Your AI Agent Deserves Its Own Email Client")
+
+# Out-of-release standing intentions — enhancement-labeled, no target.
+# These surface in the roadmap as 💡 rows, not 📋.
+enhancements:
+  - area: email
+    label: Triage calibration wizard
+    issue: 5
+  - area: multi-account
+    label: Gmail / Workspace provider
+    issue: 2
+  - area: multi-account
+    label: iCloud provider
+    issue: 3
+  - area: multi-account
+    label: Exchange / Graph provider
+    issue: 1

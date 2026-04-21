@@ -26,7 +26,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from .config import AccountConfig, CourierConfig, DEFAULT_CONFIG_DIR
+from .config import DEFAULT_CONFIG_DIR, AccountConfig, CourierConfig
 from .jmap import JMAPClient
 from .state import StateStore
 from .triage import classify_batch
@@ -492,8 +492,9 @@ async def cmd_week(args):
 
 async def cmd_free(args):
     """Find free time slots."""
+    from datetime import datetime
+
     from .cal import CalDAVClient
-    from datetime import datetime, timezone
 
     config = CourierConfig.load()
     account = config.get_account()
@@ -642,6 +643,33 @@ async def cmd_delete(args):
         sys.exit(1)
 
 
+async def cmd_roadmap(args):
+    """Render the Courier feature roadmap from CHANGELOG + server.py + yaml (v0.5)."""
+    from datetime import datetime, timezone
+    from pathlib import Path
+
+    from . import roadmap as roadmap_module
+
+    # Walk up from this file to find the repo root (marker: pyproject.toml).
+    here = Path(__file__).resolve()
+    repo_root = here.parent
+    while repo_root != repo_root.parent:
+        if (repo_root / "pyproject.toml").exists():
+            break
+        repo_root = repo_root.parent
+    else:
+        raise RuntimeError("Could not locate repo root (no pyproject.toml found)")
+
+    timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    out = roadmap_module.render_from_repo(repo_root, timestamp=timestamp)
+
+    if args.output:
+        Path(args.output).write_text(out)
+        print(f"Wrote roadmap to {args.output}")
+    else:
+        print(out)
+
+
 async def cmd_rsvp(args):
     """Respond to a calendar invite."""
     from .cal import CalDAVClient
@@ -685,7 +713,7 @@ async def cmd_status(args):
         if wm:
             print(f"  Last email check: {wm.last_seen_date}")
         else:
-            print(f"  Last email check: never")
+            print("  Last email check: never")
 
     state.close()
 
@@ -850,6 +878,13 @@ def main():
     p.add_argument("-y", "--yes", action="store_true",
                    help="Skip confirmation prompt")
 
+    # roadmap (v0.5 PR D)
+    p = sub.add_parser(
+        "roadmap",
+        help="Render feature roadmap from CHANGELOG + yaml + server.py",
+    )
+    p.add_argument("-o", "--output", help="Write to file instead of stdout")
+
     # free
     p = sub.add_parser("free", help="Find free time slots")
     p.add_argument("-m", "--min-minutes", type=int, default=30)
@@ -952,6 +987,7 @@ def main():
         "rsvp": cmd_rsvp,
         "update": cmd_update,
         "delete": cmd_delete,
+        "roadmap": cmd_roadmap,
         "attachments": cmd_attachments,
         "download": cmd_download,
         "mailboxes": cmd_mailboxes,
