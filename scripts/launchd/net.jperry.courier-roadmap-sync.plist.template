@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Courier roadmap vault sync — local launchd agent.
+
+  Installed per-machine. Polls the Courier repo every 15 minutes, pulls
+  the latest main, and copies docs/ROADMAP.md to the Obsidian vault's
+  Tech/Courier/courier-roadmap.md so the vault reflects post-push
+  regenerations within one tick.
+
+  Install:   scripts/install-roadmap-sync.sh
+  Uninstall: scripts/uninstall-roadmap-sync.sh
+
+  Template substitutions the installer performs:
+    __REPO_ROOT__   → absolute path to your local clone of the repo
+    __VAULT_ROOT__  → absolute path to your Obsidian vault's
+                      Tech/Courier/courier-roadmap.md target file
+-->
+<plist version="1.0">
+  <dict>
+    <key>Label</key>
+    <string>net.jperry.courier-roadmap-sync</string>
+
+    <key>ProgramArguments</key>
+    <array>
+      <string>/bin/bash</string>
+      <string>-c</string>
+      <string>cd __REPO_ROOT__ &amp;&amp; git pull --rebase --autostash &gt;/dev/null 2&gt;&amp;1 &amp;&amp; cmp -s docs/ROADMAP.md __VAULT_ROADMAP__ || cp docs/ROADMAP.md __VAULT_ROADMAP__</string>
+    </array>
+
+    <key>StartInterval</key>
+    <integer>900</integer>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <key>StandardOutPath</key>
+    <string>/tmp/courier-roadmap-sync.log</string>
+    <key>StandardErrorPath</key>
+    <string>/tmp/courier-roadmap-sync.log</string>
+  </dict>
+</plist>
