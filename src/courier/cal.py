@@ -618,11 +618,18 @@ END:VCALENDAR"""
         Locates the event by UID across all calendars, rewrites the
         ``PARTSTAT`` parameter on the ``ATTENDEE`` line matching this
         account's email, and saves the event back. For recurring events,
-        the master is updated — per-occurrence RSVP is v0.5 scope.
+        the master is updated — per-occurrence RSVP is v0.5.2 scope.
 
         Returns ``True`` on success. Raises ``ValueError`` if ``response``
         is not one of the three valid values, if the UID is not found,
         or if no ``ATTENDEE`` line matches the account email.
+
+        **Known limitation (2026-04-21):** Fastmail does NOT auto-send an
+        iTIP REPLY email to the organizer when PARTSTAT changes via CalDAV.
+        This method updates the calendar entry only. The organizer will
+        not see your response until either (a) v0.5.2's REPLY generator
+        lands, or (b) you manually follow up via email. See
+        ``tests/e2e/test_itip_reply_probe.py`` for the regression signal.
         """
         partstat = response.upper()
         if partstat not in ("ACCEPTED", "TENTATIVE", "DECLINED"):
