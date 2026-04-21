@@ -619,6 +619,19 @@ async def cmd_update(args):
     print(f"Updated: {event.summary} ({event.uid})")
 
 
+async def cmd_move_event(args):
+    """Move an event to a different calendar on the primary account (v0.5)."""
+    from .cal import CalDAVClient
+
+    config = CourierConfig.load()
+    account = config.get_account()
+    cal = CalDAVClient(account)
+    cal.connect()
+
+    event = cal.move_event(args.event_uid, target_calendar_name=args.target_calendar)
+    print(f"Moved: {event.summary} → {event.calendar_name} ({event.uid})")
+
+
 async def cmd_delete(args):
     """Delete an event by UID (v0.5)."""
     from .cal import CalDAVClient
@@ -850,6 +863,15 @@ def main():
     p.add_argument("-y", "--yes", action="store_true",
                    help="Skip confirmation prompt")
 
+    # move-event (v0.5)
+    p = sub.add_parser(
+        "move-event",
+        help="Move an event to a different calendar on the primary account",
+    )
+    p.add_argument("event_uid")
+    p.add_argument("target_calendar",
+                   help="Exact calendar name (e.g. 'Hi-Team', 'Courier Tests')")
+
     # free
     p = sub.add_parser("free", help="Find free time slots")
     p.add_argument("-m", "--min-minutes", type=int, default=30)
@@ -952,6 +974,7 @@ def main():
         "rsvp": cmd_rsvp,
         "update": cmd_update,
         "delete": cmd_delete,
+        "move-event": cmd_move_event,
         "attachments": cmd_attachments,
         "download": cmd_download,
         "mailboxes": cmd_mailboxes,

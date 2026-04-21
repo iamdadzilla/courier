@@ -99,3 +99,82 @@ def test_delete_event_removes_it(live_caldav):
 def test_delete_event_unknown_returns_false(live_caldav):
     """delete_event returns False (not exception) when UID not found."""
     assert live_caldav.delete_event("nonexistent-uid-v05-delete-test") is False
+
+
+# ── move_event (PR B) ───────────────────────────────────────────────
+
+
+def test_move_event_roundtrip(live_caldav, live_config):
+    """Create in Courier Tests → move to Hi-Team → verify present in target + absent from source."""
+    start = _tomorrow() + timedelta(hours=14)
+    end = start + timedelta(hours=1)
+    event = live_caldav.create_event(
+        summary="[courier-e2e] move-source",
+        start=start,
+        end=end,
+        calendar_name="Courier Tests",
+    )
+    try:
+        moved = live_caldav.move_event(event.uid, target_calendar_name="Hi-Team")
+        assert moved.uid == event.uid
+        assert moved.calendar_name == "Hi-Team"
+
+        # Re-query: event should resolve to Hi-Team now, and Courier Tests
+        # should no longer have it.
+        found = live_caldav._find_event_by_uid(event.uid)
+        assert found is not None
+        landed_cal, _landed_event = found
+        assert landed_cal.name == "Hi-Team"
+    finally:
+        # Cleanup: delete from wherever it ended up
+        live_caldav.delete_event(event.uid)
+
+
+def test_move_event_same_calendar_is_noop(live_caldav):
+    """Moving to the calendar the event already lives on is a no-op."""
+    start = _tomorrow() + timedelta(hours=15)
+    end = start + timedelta(hours=1)
+    event = live_caldav.create_event(
+        summary="[courier-e2e] move-noop",
+        start=start,
+        end=end,
+        calendar_name="Courier Tests",
+    )
+    try:
+        moved = live_caldav.move_event(event.uid, target_calendar_name="Courier Tests")
+        assert moved.uid == event.uid
+        assert moved.calendar_name == "Courier Tests"
+    finally:
+        live_caldav.delete_event(event.uid)
+
+
+def test_move_event_unknown_target_raises(live_caldav):
+    """Unknown target calendar → ValueError, no side effects."""
+    import pytest
+    start = _tomorrow() + timedelta(hours=16)
+    end = start + timedelta(hours=1)
+    event = live_caldav.create_event(
+        summary="[courier-e2e] move-unknown-target",
+        start=start,
+        end=end,
+        calendar_name="Courier Tests",
+    )
+    try:
+        with pytest.raises(ValueError, match="Target calendar not found"):
+            live_caldav.move_event(event.uid, target_calendar_name="This Calendar Does Not Exist")
+        # Event must still be in Courier Tests (no side effect from the failed move)
+        found = live_caldav._find_event_by_uid(event.uid)
+        assert found is not None
+        assert found[0].name == "Courier Tests"
+    finally:
+        live_caldav.delete_event(event.uid)
+
+
+def test_move_event_unknown_uid_raises(live_caldav):
+    """Unknown event UID → ValueError."""
+    import pytest
+    with pytest.raises(ValueError, match="Event not found"):
+        live_caldav.move_event(
+            "nonexistent-uid-v05-move-test",
+            target_calendar_name="Hi-Team",
+        )
