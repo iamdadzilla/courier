@@ -530,7 +530,10 @@ TOOLS = [
         description=(
             "Respond to a calendar invite. Updates PARTSTAT on the ATTENDEE "
             "line matching this account's email. For recurring events, the "
-            "master is updated — per-occurrence RSVP is not yet supported."
+            "master is updated — per-occurrence RSVP is not yet supported. "
+            "Note: Fastmail does NOT auto-send an iTIP REPLY email to the "
+            "organizer on PARTSTAT change. If the organizer needs to know "
+            "you responded, follow up with an explicit email via email_send."
         ),
         inputSchema={
             "type": "object",
