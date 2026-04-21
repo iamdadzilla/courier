@@ -47,10 +47,12 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if git diff --quiet docs/ROADMAP.md; then
+          git add docs/ROADMAP.md
+          # --cached handles both "modified tracked file" and "newly
+          # added untracked file"; plain `git diff` misses the latter.
+          if git diff --cached --quiet docs/ROADMAP.md; then
             echo "No roadmap changes."
             exit 0
           fi
-          git add docs/ROADMAP.md
           git commit -m "docs: auto-regenerate ROADMAP.md [skip ci]"
           git push
