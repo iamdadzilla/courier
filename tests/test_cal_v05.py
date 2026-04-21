@@ -201,3 +201,41 @@ class TestApplyUpdateToIcal:
         )
         assert "DTSTART;VALUE=DATE:20260610" in out
         assert "DTEND;VALUE=DATE:20260611" in out
+
+
+class _FakeCal:
+    """Tiny stand-in for a python-caldav Calendar object — network-free."""
+    def __init__(self, name: str):
+        self.name = name
+        self.url = f"https://fake.example/cal/{name}/"
+
+
+class TestMoveEventValidation:
+    """Error-path coverage for move_event without hitting the network.
+
+    Network path (save/delete/rollback) is exercised by the E2E suite.
+    """
+
+    def test_unknown_uid_raises(self, account, monkeypatch):
+        client = CalDAVClient(account)
+        client._calendars = [_FakeCal("Hi-Team"), _FakeCal("Courier Tests")]
+        monkeypatch.setattr(client, "_find_event_by_uid", lambda uid: None)
+
+        with pytest.raises(ValueError, match="Event not found"):
+            client.move_event("missing-uid", target_calendar_name="Hi-Team")
+
+    def test_unknown_target_raises(self, account, monkeypatch):
+        client = CalDAVClient(account)
+        fake_source = _FakeCal("Courier Tests")
+        client._calendars = [_FakeCal("Hi-Team"), fake_source]
+
+        class _FakeEvent:
+            data = "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n"
+
+        monkeypatch.setattr(
+            client, "_find_event_by_uid",
+            lambda uid: (fake_source, _FakeEvent()),
+        )
+
+        with pytest.raises(ValueError, match="Target calendar not found"):
+            client.move_event("some-uid", target_calendar_name="Nope")
