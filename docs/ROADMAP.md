@@ -5,14 +5,15 @@
 > - Shipped rows → update `CHANGELOG.md` (you do this per release anyway)
 > - Bugs / enhancements → [open or close a GitHub issue](https://github.com/iamdadzilla/courier/issues)
 >
-> Last regenerated: 2026-04-22 16:57 UTC
+> Last regenerated: 2026-04-22 21:47 UTC
 
-# Courier MCP — Feature Roadmap (v0.5.2)
+# Courier MCP — Feature Roadmap (v0.5.2.1)
 
 ## Shipped
 
 | Version | Date | Tools |
 |---------|------|-------|
+| ✅ v0.5.2.1 | 2026-04-22 | _(no new tools)_ |
 | ✅ v0.5.2 | 2026-04-22 | _(no new tools)_ |
 | ✅ v0.5.1 | 2026-04-22 | `email_inbox` |
 | ✅ v0.5.0 | 2026-04-21 | `calendar_update`, `calendar_delete`, `calendar_move` |
@@ -43,12 +44,12 @@ _Target: 2026-04-22 (shipped)_
 
 - **content_type="text/html" on all four write tools** (email) — email_send / email_reply / email_forward / email_draft with auto-generated plain-text fallback + HTML-aware reply quoting
 
-### 📋 v0.5.3 — Recurrence + iTIP REPLY + client-LLM guidance
+### 📋 v0.5.3 — Recurrence + client-LLM guidance + saturation signal
 _Target: TBD_
 
 - **Per-occurrence recurrence editing (RECURRENCE-ID overrides)** (calendar)
-- **iTIP REPLY generator (Phase C.2) — build + send REPLY to organizer on RSVP** (calendar)
 - **MCP Server(instructions=...) + per-tool description audit** (infra) — Move design principles (triage-first, email_read for deep-read, etc.) into the MCP manifest so fresh clients pick them up without config.
+- **email_inbox saturation signal (`_meta.saturated`) + default limit bump** (email) — Surface "more available" when inbox > limit so sweeps don't silently clip the tail.
 
 ### 📋 v0.6 — Reliability / CI
 _Target: 2026-05-15_
