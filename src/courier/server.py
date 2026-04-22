@@ -232,6 +232,15 @@ TOOLS = [
                 },
                 "include_original": {"type": "boolean", "default": True},
                 "send": {"type": "boolean", "default": False},
+                "content_type": {
+                    "type": "string",
+                    "enum": ["text/plain", "text/html"],
+                    "default": "text/plain",
+                    "description": (
+                        "Body MIME type. 'text/html' sends multipart/"
+                        "alternative with an auto-generated plain-text fallback."
+                    ),
+                },
             },
             "required": ["email_id", "to", "body"],
         },
@@ -294,7 +303,11 @@ TOOLS = [
     ),
     Tool(
         name="email_draft",
-        description="Create a draft email.",
+        description=(
+            "Create a draft email. Body is text/plain by default; pass "
+            "content_type='text/html' to send HTML with an auto-generated "
+            "plain-text fallback (multipart/alternative)."
+        ),
         inputSchema={
             "type": "object",
             "properties": {
@@ -302,13 +315,26 @@ TOOLS = [
                 "subject": {"type": "string"},
                 "body": {"type": "string"},
                 "cc": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}, "email": {"type": "string"}}}},
+                "content_type": {
+                    "type": "string",
+                    "enum": ["text/plain", "text/html"],
+                    "default": "text/plain",
+                    "description": (
+                        "Body MIME type. 'text/html' sends multipart/"
+                        "alternative with an auto-generated plain-text fallback."
+                    ),
+                },
             },
             "required": ["to", "subject", "body"],
         },
     ),
     Tool(
         name="email_send",
-        description="Send an email immediately. Optionally attach files by local path.",
+        description=(
+            "Send an email immediately. Optionally attach files by local path. "
+            "Body is text/plain by default; pass content_type='text/html' for "
+            "multipart/alternative HTML."
+        ),
         inputSchema={
             "type": "object",
             "properties": {
@@ -320,6 +346,15 @@ TOOLS = [
                     "type": "array",
                     "items": {"type": "string"},
                     "description": "Local file paths to attach. Each is uploaded then attached.",
+                },
+                "content_type": {
+                    "type": "string",
+                    "enum": ["text/plain", "text/html"],
+                    "default": "text/plain",
+                    "description": (
+                        "Body MIME type. 'text/html' sends multipart/"
+                        "alternative with an auto-generated plain-text fallback."
+                    ),
                 },
             },
             "required": ["to", "subject", "body"],
@@ -614,7 +649,9 @@ TOOLS = [
         description=(
             "Reply to an email with proper threading (In-Reply-To, References, "
             "Re: prefix). Creates a draft by default; set send=True to send "
-            "immediately."
+            "immediately. Pass content_type='text/html' for HTML replies; "
+            "the quoted-original block is rendered as <blockquote><pre>…</pre>"
+            "</blockquote> with HTML-escaped content."
         ),
         inputSchema={
             "type": "object",
@@ -623,6 +660,15 @@ TOOLS = [
                 "body": {"type": "string"},
                 "send": {"type": "boolean", "default": False},
                 "include_quote": {"type": "boolean", "default": False},
+                "content_type": {
+                    "type": "string",
+                    "enum": ["text/plain", "text/html"],
+                    "default": "text/plain",
+                    "description": (
+                        "Body MIME type. 'text/html' sends multipart/"
+                        "alternative with an auto-generated plain-text fallback."
+                    ),
+                },
                 "cc": {
                     "type": "array",
                     "items": {
@@ -757,6 +803,7 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
                 cc=_ensure_list(arguments["cc"]) if arguments.get("cc") else None,
                 include_original=arguments.get("include_original", True),
                 send=arguments.get("send", False),
+                content_type=arguments.get("content_type", "text/plain"),
             )
             return _text(result)
 
@@ -796,6 +843,7 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
                 subject=arguments["subject"],
                 body=arguments["body"],
                 cc=arguments.get("cc"),
+                content_type=arguments.get("content_type", "text/plain"),
             )
             return _text({"draft_id": draft_id, "status": "draft created"})
 
@@ -807,6 +855,7 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
                 body=arguments["body"],
                 cc=arguments.get("cc"),
                 attachment_paths=arguments.get("attachment_paths"),
+                content_type=arguments.get("content_type", "text/plain"),
             )
             return _text({"email_id": email_id, "status": "sent"})
 
@@ -990,6 +1039,7 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
                 send=arguments.get("send", False),
                 include_quote=arguments.get("include_quote", False),
                 cc=arguments.get("cc"),
+                content_type=arguments.get("content_type", "text/plain"),
             ))
 
         # ── Meta tools ───────────────────────────────────────────

@@ -3,6 +3,51 @@
 All notable changes to Courier are documented here. Format loosely based on
 [Keep a Changelog](https://keepachangelog.com/); versioning follows SemVer.
 
+## [0.5.2] — 2026-04-22
+
+HTML email body support. Closes [#12](https://github.com/iamdadzilla/courier/issues/12).
+
+All four write tools (`email_send`, `email_reply`, `email_forward`,
+`email_draft`) now accept a `content_type` parameter. `"text/plain"` (default)
+is byte-identical to v0.5.1 behavior — no breaking changes. `"text/html"`
+sends `multipart/alternative` with an auto-generated plain-text fallback so
+every receiver client renders correctly.
+
+### Added
+
+- **`content_type` parameter** on all four write MCP tools + their CLI
+  siblings (`courier forward --html`, `courier reply --html`). Accepts
+  `"text/plain"` (default) or `"text/html"`; anything else raises
+  `ValueError`.
+- **`JMAPClient._strip_to_text(html) -> str`** — pure, zero-dep HTML-to-plain
+  converter used to auto-generate the plain-text twin for
+  `multipart/alternative`. Handles paragraph breaks, `<br>`, lists,
+  anchors (link URL preserved in parens), and HTML entities via
+  `html.unescape`.
+- **HTML-aware reply quoting.** When `include_quote=True` + `content_type="text/html"`,
+  the quoted-original block renders as `<blockquote><pre>…</pre></blockquote>`
+  with HTML-escaped body_text. Injection-safe: `<script>` tags from the
+  original are escaped before inclusion.
+- Unit tests: 22 new cases covering the stripper, `_build_email_body` wire
+  format, content_type validation, and reply-quote HTML shape.
+- E2E tests: HTML round-trip against live Fastmail (send → fetch → verify
+  plain fallback contains marker + stripped anchor URL + list items);
+  plain-text default regression guard.
+
+### Non-goals for this release
+
+- **Per-occurrence recurrence editing** (RECURRENCE-ID overrides) — deferred to v0.5.3.
+- **Phase C.2 iTIP REPLY generator** — deferred to v0.5.3.
+- **MCP `Server(instructions=...)` + per-tool description audit** ([#28](https://github.com/iamdadzilla/courier/issues/28)) — deferred to v0.5.3.
+- **`match_sender` shorthand** for `content_type` — explicit only in v0.5.2; inferring from the original's Content-Type is future work.
+
+### Design note
+
+`email_inbox` is a triage surface; the HTML body support is for the
+**write** path specifically. The 200-char snippet default introduced in
+v0.5.1 continues to bound `email_inbox` payloads regardless of what
+content_type the senders used.
+
 ## [0.5.1] — 2026-04-22
 
 Emergency dot release. Fixes a silent-failure mode in `email_inbox` where
