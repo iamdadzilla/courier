@@ -3,6 +3,62 @@
 All notable changes to Courier are documented here. Format loosely based on
 [Keep a Changelog](https://keepachangelog.com/); versioning follows SemVer.
 
+## [0.5.2.1] — 2026-04-22
+
+Phase C.2 — Courier now sends iTIP REPLY emails to organizers when an
+attendee RSVPs, closing the half-complete-RSVP gap documented in v0.5.1.
+Fast-tracked for Richard's onboarding so his `calendar_rsvp` calls
+actually reach the organizer's calendar.
+
+### Added
+
+- **`_rsvp_with_notification` orchestrator** in `server.py` — combines the
+  existing `CalDAVClient.rsvp` PARTSTAT update with a Courier-built iTIP
+  REPLY email to the organizer. The `calendar_rsvp` MCP tool now calls
+  through this orchestrator.
+- **`notify_organizer: bool = True`** parameter on `calendar_rsvp`. Opt
+  out per-call when you only want to update the local calendar
+  (rare — useful for backfilling PARTSTAT on historical events).
+- **Pure helpers on `CalDAVClient`:**
+  - `_build_itip_reply(source_ical, attendee_email, partstat, now_iso?)` —
+    builds a proper RFC 5546 REPLY VCALENDAR with `METHOD:REPLY`,
+    exactly one ATTENDEE line (the responder's), correct SEQUENCE.
+  - `_extract_organizer_email(ical)` — handles bare and param-laden
+    `ORGANIZER:mailto:…` / `ORGANIZER;CN=…:mailto:…`.
+  - `_extract_event_summary(ical)` — first SUMMARY line.
+- **E2E regression test** (`tests/e2e/test_itip_reply_probe.py`) flipped
+  from "asserts no REPLY" → "asserts REPLY received." Live-green
+  against Fastmail in 84s.
+
+### Behavior
+
+After `calendar_rsvp(event_uid, "accepted")` now:
+1. Local calendar PARTSTAT updates (unchanged from v0.4.0).
+2. A new email to the organizer lands in Sent, subject prefixed
+   "Accepted:" (or "Tentative:" / "Declined:"), with a
+   `text/calendar; method=REPLY; charset=utf-8` attachment carrying
+   the REPLY VCALENDAR.
+3. Organizer's mail client / calendar auto-processes the attachment
+   and updates their view of who's coming.
+
+### Error semantics
+
+If the PARTSTAT update succeeds but the notification email fails
+(upload blob / send_email errors), the overall RSVP is still
+"successful" — the local calendar is authoritative. The returned
+dict carries `notify_status: "failed: <exc>"` so the caller can
+decide to retry manually.
+
+If the event has no `ORGANIZER` (self-created events), `notify_status`
+is `"skipped: event has no ORGANIZER"` — silently correct, no error.
+
+### Scope note
+
+Bumped from v0.5.3 to a v0.5.2.1 dot-dot because Richard needs this
+working now. Remaining v0.5.3 items (per-occurrence recurrence,
+MCP `Server(instructions=...)` #28, `email_inbox` saturation signal
+#31) unchanged.
+
 ## [0.5.2] — 2026-04-22
 
 HTML email body support. Closes [#12](https://github.com/iamdadzilla/courier/issues/12).

@@ -239,3 +239,188 @@ class TestMoveEventValidation:
 
         with pytest.raises(ValueError, match="Target calendar not found"):
             client.move_event("some-uid", target_calendar_name="Nope")
+
+
+# ── v0.5.2.1: iTIP REPLY generator (Phase C.2) ──────────────────────
+
+
+def _sample_invite_ical(
+    organizer="mailto:alice@example.com",
+    attendee="jim@hi-team.net",
+    uid="evt-itip-001",
+    summary="Weekly sync",
+    sequence=None,
+) -> str:
+    """Canonical 'external organizer invited me' iCal for REPLY tests."""
+    lines = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//Test//EN",
+        "METHOD:REQUEST",
+        "BEGIN:VEVENT",
+        f"UID:{uid}",
+        f"ORGANIZER:{organizer}",
+        f"ATTENDEE;RSVP=TRUE:mailto:{attendee}",
+        "DTSTART:20260501T140000Z",
+        "DTEND:20260501T150000Z",
+        f"SUMMARY:{summary}",
+        "STATUS:CONFIRMED",
+    ]
+    if sequence is not None:
+        lines.append(f"SEQUENCE:{sequence}")
+    lines.extend(["END:VEVENT", "END:VCALENDAR"])
+    return "\r\n".join(lines) + "\r\n"
+
+
+class TestBuildItipReply:
+    """Pure function: source iCal + response → iTIP REPLY iCal."""
+
+    def test_emits_method_reply_at_vcalendar_level(self):
+        src = _sample_invite_ical()
+        out = CalDAVClient._build_itip_reply(
+            src, attendee_email="jim@hi-team.net", partstat="ACCEPTED",
+            now_iso="20260422T180000Z",
+        )
+        assert "METHOD:REPLY" in out
+        assert "METHOD:REQUEST" not in out
+
+    def test_preserves_uid_and_organizer(self):
+        src = _sample_invite_ical(uid="specific-uid-42", organizer="mailto:alice@example.com")
+        out = CalDAVClient._build_itip_reply(
+            src, attendee_email="jim@hi-team.net", partstat="ACCEPTED",
+            now_iso="20260422T180000Z",
+        )
+        assert "UID:specific-uid-42" in out
+        assert "ORGANIZER:mailto:alice@example.com" in out
+
+    def test_only_responding_attendee_listed(self):
+        """REPLY carries exactly one ATTENDEE line — the responder's."""
+        src = (
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\n"
+            "UID:x\r\nORGANIZER:mailto:alice@example.com\r\n"
+            "ATTENDEE;RSVP=TRUE:mailto:bob@example.com\r\n"
+            "ATTENDEE;RSVP=TRUE:mailto:jim@hi-team.net\r\n"
+            "ATTENDEE;RSVP=TRUE:mailto:carol@example.com\r\n"
+            "SUMMARY:Test\r\nDTSTART:20260501T140000Z\r\nDTEND:20260501T150000Z\r\n"
+            "END:VEVENT\r\nEND:VCALENDAR\r\n"
+        )
+        out = CalDAVClient._build_itip_reply(
+            src, attendee_email="jim@hi-team.net", partstat="ACCEPTED",
+            now_iso="20260422T180000Z",
+        )
+        attendee_lines = [
+            line for line in out.splitlines()
+            if line.startswith("ATTENDEE")
+        ]
+        assert len(attendee_lines) == 1
+        assert "jim@hi-team.net" in attendee_lines[0]
+        assert "bob@example.com" not in out
+        assert "carol@example.com" not in out
+
+    def test_partstat_reflects_response(self):
+        for partstat in ("ACCEPTED", "TENTATIVE", "DECLINED"):
+            out = CalDAVClient._build_itip_reply(
+                _sample_invite_ical(),
+                attendee_email="jim@hi-team.net",
+                partstat=partstat,
+                now_iso="20260422T180000Z",
+            )
+            assert f"PARTSTAT={partstat}" in out
+
+    def test_dtstamp_uses_provided_timestamp(self):
+        out = CalDAVClient._build_itip_reply(
+            _sample_invite_ical(),
+            attendee_email="jim@hi-team.net", partstat="ACCEPTED",
+            now_iso="20260422T180000Z",
+        )
+        assert "DTSTAMP:20260422T180000Z" in out
+
+    def test_preserves_summary_and_times(self):
+        out = CalDAVClient._build_itip_reply(
+            _sample_invite_ical(summary="Weekly sync"),
+            attendee_email="jim@hi-team.net", partstat="ACCEPTED",
+            now_iso="20260422T180000Z",
+        )
+        assert "SUMMARY:Weekly sync" in out
+        assert "DTSTART:20260501T140000Z" in out
+        assert "DTEND:20260501T150000Z" in out
+
+    def test_defaults_sequence_to_zero_when_absent(self):
+        out = CalDAVClient._build_itip_reply(
+            _sample_invite_ical(sequence=None),
+            attendee_email="jim@hi-team.net", partstat="ACCEPTED",
+            now_iso="20260422T180000Z",
+        )
+        assert "SEQUENCE:0" in out
+
+    def test_preserves_sequence_when_present(self):
+        out = CalDAVClient._build_itip_reply(
+            _sample_invite_ical(sequence=3),
+            attendee_email="jim@hi-team.net", partstat="ACCEPTED",
+            now_iso="20260422T180000Z",
+        )
+        assert "SEQUENCE:3" in out
+
+    def test_missing_uid_raises(self):
+        src = (
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\n"
+            "ORGANIZER:mailto:alice@example.com\r\nSUMMARY:x\r\n"
+            "END:VEVENT\r\nEND:VCALENDAR\r\n"
+        )
+        with pytest.raises(ValueError, match="UID"):
+            CalDAVClient._build_itip_reply(
+                src, attendee_email="jim@hi-team.net", partstat="ACCEPTED",
+                now_iso="20260422T180000Z",
+            )
+
+    def test_missing_organizer_raises(self):
+        """Can't REPLY if there's no organizer to send to."""
+        src = (
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:x\r\n"
+            "SUMMARY:y\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        )
+        with pytest.raises(ValueError, match="ORGANIZER"):
+            CalDAVClient._build_itip_reply(
+                src, attendee_email="jim@hi-team.net", partstat="ACCEPTED",
+                now_iso="20260422T180000Z",
+            )
+
+    def test_invalid_partstat_raises(self):
+        with pytest.raises(ValueError, match="partstat"):
+            CalDAVClient._build_itip_reply(
+                _sample_invite_ical(),
+                attendee_email="jim@hi-team.net", partstat="MAYBE",
+                now_iso="20260422T180000Z",
+            )
+
+
+class TestExtractOrganizerEmail:
+    def test_plain_mailto(self):
+        src = _sample_invite_ical(organizer="mailto:alice@example.com")
+        assert CalDAVClient._extract_organizer_email(src) == "alice@example.com"
+
+    def test_organizer_with_cn_param(self):
+        src = (
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\n"
+            'ORGANIZER;CN="Alice Example":mailto:alice@example.com\r\n'
+            "END:VEVENT\r\nEND:VCALENDAR\r\n"
+        )
+        assert CalDAVClient._extract_organizer_email(src) == "alice@example.com"
+
+    def test_no_organizer_returns_none(self):
+        src = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:x\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        assert CalDAVClient._extract_organizer_email(src) is None
+
+
+class TestExtractEventSummary:
+    def test_summary_present(self):
+        src = _sample_invite_ical(summary="Weekly sync")
+        assert CalDAVClient._extract_event_summary(src) == "Weekly sync"
+
+    def test_summary_absent_returns_empty(self):
+        src = (
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\n"
+            "UID:x\r\nORGANIZER:mailto:a@b.com\r\n"
+            "END:VEVENT\r\nEND:VCALENDAR\r\n"
+        )
+        assert CalDAVClient._extract_event_summary(src) == ""
