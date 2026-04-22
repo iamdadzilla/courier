@@ -5,7 +5,7 @@
 > - Shipped rows → update `CHANGELOG.md` (you do this per release anyway)
 > - Bugs / enhancements → [open or close a GitHub issue](https://github.com/iamdadzilla/courier/issues)
 >
-> Last regenerated: 2026-04-22 14:32 UTC
+> Last regenerated: 2026-04-22 16:38 UTC
 
 # Courier MCP — Feature Roadmap (v0.5.1)
 
@@ -37,12 +37,13 @@ _Target: 2026-04-22 (shipped — emergency)_
 
 _(all features now shipped)_
 
-### 📋 v0.5.2 — Recurrence + iTIP + HTML
+### 📋 v0.5.2 — Recurrence + iTIP + HTML + client-LLM guidance
 _Target: TBD_
 
 - **Per-occurrence recurrence editing (RECURRENCE-ID overrides)** (calendar)
 - **iTIP REPLY generator (Phase C.2) — build + send REPLY to organizer on RSVP** (calendar)
 - **content_type="text/html" on all four write tools** (email) — email_send / email_reply / email_forward / email_draft with auto-generated plain-text fallback (bumped from v0.5.1 to make room for the inbox overflow fix)
+- **MCP Server(instructions=...) + per-tool description audit** (infra) — Move design principles (triage-first, email_read for deep-read, etc.) into the MCP manifest so fresh clients pick them up without config. Complements the v0.5.1 code fix — code made it safe by default; this makes it self-documenting.
 
 ### 📋 v0.6 — Reliability / CI
 _Target: 2026-05-15_
