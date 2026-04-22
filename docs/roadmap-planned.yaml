@@ -40,7 +40,7 @@ releases:
 
   v0.5.2:
     target: TBD
-    theme: Recurrence + iTIP + HTML
+    theme: Recurrence + iTIP + HTML + client-LLM guidance
     features:
       - area: calendar
         label: Per-occurrence recurrence editing (RECURRENCE-ID overrides)
@@ -50,6 +50,10 @@ releases:
         label: content_type="text/html" on all four write tools
         notes: email_send / email_reply / email_forward / email_draft with auto-generated plain-text fallback (bumped from v0.5.1 to make room for the inbox overflow fix)
         issue: 12
+      - area: infra
+        label: MCP Server(instructions=...) + per-tool description audit
+        notes: Move design principles (triage-first, email_read for deep-read, etc.) into the MCP manifest so fresh clients pick them up without config. Complements the v0.5.1 code fix — code made it safe by default; this makes it self-documenting.
+        issue: 28
 
   v0.6:
     target: 2026-05-15
