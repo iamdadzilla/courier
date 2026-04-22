@@ -3,6 +3,39 @@
 All notable changes to Courier are documented here. Format loosely based on
 [Keep a Changelog](https://keepachangelog.com/); versioning follows SemVer.
 
+## [0.5.1] — 2026-04-22
+
+Emergency dot release. Fixes a silent-failure mode in `email_inbox` where
+HTML-heavy inboxes overflowed Claude's inline-read budget and the sweep
+was reduced to visibility on the first 1–2 emails. See incident report
+`Tech/Courier/incident-2026-04-22-inbox-overflow.md` (vault) for the
+post-mortem.
+
+### Changed
+
+- **`email_inbox` default body is now a 200-char snippet**, down from the
+  previous 500-char truncation. `Email.summary()`'s `max_body` default also
+  drops 500 → 200. Payload for a 50-email inbox falls from ~47 KB to ~35 KB
+  in the measured sample — enough headroom to handle HTML-heavy days without
+  tripping Cowork's persist-to-file behavior.
+
+### Added
+
+- **`email_inbox(body_mode="snippet" | "none")`** — new MCP parameter.
+  `snippet` (default) keeps the 200-char body; `none` omits body entirely
+  for the smallest possible payload (~50% of the v0.5.0 default). Useful
+  when sender + subject + triage_reason are enough to drive the next step.
+- `Email.summary(include_body=False)` at the Python layer — what the new
+  `body_mode="none"` MCP path calls through to.
+- E2E regression probe (`tests/e2e/test_inbox_snippet_v051.py`) that
+  asserts the 50-email snippet payload stays under 40 KB. Fails loudly if
+  a future change regresses the size.
+
+### Philosophy
+
+`email_inbox` is a **triage surface**, not a full-read surface. Full bodies
+are the job of `email_read(email_id)`. Default shrunk accordingly.
+
 ## [0.5.0] — 2026-04-21
 
 The **"Retire Fantastical"** release. Courier is now a full-surface CalDAV
