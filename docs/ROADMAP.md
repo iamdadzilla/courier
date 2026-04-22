@@ -5,14 +5,15 @@
 > - Shipped rows → update `CHANGELOG.md` (you do this per release anyway)
 > - Bugs / enhancements → [open or close a GitHub issue](https://github.com/iamdadzilla/courier/issues)
 >
-> Last regenerated: 2026-04-21 23:05 UTC
+> Last regenerated: 2026-04-22 14:32 UTC
 
-# Courier MCP — Feature Roadmap (v0.5.0)
+# Courier MCP — Feature Roadmap (v0.5.1)
 
 ## Shipped
 
 | Version | Date | Tools |
 |---------|------|-------|
+| ✅ v0.5.1 | 2026-04-22 | `email_inbox` |
 | ✅ v0.5.0 | 2026-04-21 | `calendar_update`, `calendar_delete`, `calendar_move` |
 | ✅ v0.4.1 | 2026-04-19 | `calendar_free_both` |
 | ✅ v0.4.0 | 2026-04-19 | `email_sent_since`, `email_thread_digest`, `email_forward`, `calendar_rsvp` |
@@ -31,16 +32,17 @@ _Target: 2026-05-08_
 - **courier_roadmap** (infra) — Auto-regenerate Tech/Courier/courier-roadmap.md via GH Action + launchd bridge
 - **iTIP REPLY probe** (calendar) — Probe documented Fastmail doesn't auto-send; Phase C.2 (Courier-built REPLY) deferred
 
-### 📋 v0.5.1 — HTML email body support
-_Target: TBD post-v0.5_
+### 📋 v0.5.1 — Inbox overflow fix
+_Target: 2026-04-22 (shipped — emergency)_
 
-- **content_type="text/html" on all four write tools** (email) — email_send / email_reply / email_forward / email_draft with auto-generated plain-text fallback
+_(all features now shipped)_
 
-### 📋 v0.5.2 — Recurrence + iTIP follow-ups
+### 📋 v0.5.2 — Recurrence + iTIP + HTML
 _Target: TBD_
 
 - **Per-occurrence recurrence editing (RECURRENCE-ID overrides)** (calendar)
 - **iTIP REPLY generator (Phase C.2) — build + send REPLY to organizer on RSVP** (calendar)
+- **content_type="text/html" on all four write tools** (email) — email_send / email_reply / email_forward / email_draft with auto-generated plain-text fallback (bumped from v0.5.1 to make room for the inbox overflow fix)
 
 ### 📋 v0.6 — Reliability / CI
 _Target: 2026-05-15_
