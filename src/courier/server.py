@@ -94,6 +94,102 @@ def _resolve_calendar_client(email: str) -> CalDAVClient:
     )
 
 
+async def _rsvp_with_notification(
+    cal: CalDAVClient,
+    jmap: JMAPClient,
+    event_uid: str,
+    response: str,
+    notify_organizer: bool = True,
+) -> dict[str, Any]:
+    """RSVP + (optional) iTIP REPLY email to organizer.
+
+    The orchestration for `calendar_rsvp`, factored out so E2E tests can
+    exercise it without going through the MCP dispatch layer.
+
+    Steps:
+      1. ``cal.rsvp(event_uid, response)`` — updates PARTSTAT locally.
+      2. If ``notify_organizer`` and the event has an ORGANIZER:
+         - Build a proper iTIP REPLY iCalendar (pure helper).
+         - Upload as a ``text/calendar; method=REPLY`` blob via JMAP.
+         - Send an email to the organizer with the iCal attached.
+
+    Returns a dict describing the outcome. The ``notify_status`` key is
+    always present and is one of: ``"sent"``, ``"skipped: ..."``, or
+    ``"failed: ..."``.  A failed notification does NOT fail the overall
+    RSVP — the local calendar update is authoritative.
+    """
+    ok = cal.rsvp(event_uid=event_uid, response=response)
+    result: dict[str, Any] = {
+        "ok": ok,
+        "event_uid": event_uid,
+        "response": response,
+    }
+    if not ok:
+        result["notify_status"] = "skipped: rsvp failed"
+        return result
+
+    if not notify_organizer:
+        result["notify_status"] = "skipped: notify_organizer=false"
+        return result
+
+    found = cal._find_event_by_uid(event_uid)
+    if found is None:
+        result["notify_status"] = "skipped: event vanished after PARTSTAT update"
+        return result
+
+    _source_cal, event = found
+    organizer_email = CalDAVClient._extract_organizer_email(event.data)
+    if not organizer_email:
+        result["notify_status"] = "skipped: event has no ORGANIZER"
+        return result
+
+    partstat = response.upper()
+    try:
+        reply_ical = CalDAVClient._build_itip_reply(
+            event.data,
+            attendee_email=cal.account.username,
+            partstat=partstat,
+        )
+        summary = CalDAVClient._extract_event_summary(event.data) or "(no subject)"
+        subject_prefix = {
+            "ACCEPTED": "Accepted",
+            "TENTATIVE": "Tentative",
+            "DECLINED": "Declined",
+        }[partstat]
+        body_text = {
+            "ACCEPTED": f"I have accepted this invitation ({summary}).",
+            "TENTATIVE": f"I have tentatively accepted this invitation ({summary}).",
+            "DECLINED": f"I have declined this invitation ({summary}).",
+        }[partstat]
+
+        upload = await jmap.upload_blob(
+            reply_ical.encode("utf-8"),
+            content_type="text/calendar; method=REPLY; charset=utf-8",
+        )
+        email_id = await jmap.send_email(
+            to=[{"email": organizer_email}],
+            subject=f"{subject_prefix}: {summary}",
+            body=body_text,
+            attachments=[{
+                "blobId": upload["blobId"],
+                "type": "text/calendar",
+                "name": "reply.ics",
+                "disposition": "attachment",
+                "size": upload.get("size", len(reply_ical.encode("utf-8"))),
+            }],
+        )
+        result["notified_organizer"] = organizer_email
+        result["reply_email_id"] = email_id
+        result["notify_status"] = "sent"
+    except Exception as exc:  # noqa: BLE001
+        # Local PARTSTAT update already landed; surface the notification
+        # failure to the caller rather than fail the whole RSVP.
+        result["notify_status"] = f"failed: {exc!r}"
+        result["notified_organizer"] = None
+
+    return result
+
+
 def _text(data: Any) -> list[TextContent]:
     """Wrap data as MCP text content."""
     if isinstance(data, str):
@@ -580,11 +676,11 @@ TOOLS = [
         name="calendar_rsvp",
         description=(
             "Respond to a calendar invite. Updates PARTSTAT on the ATTENDEE "
-            "line matching this account's email. For recurring events, the "
-            "master is updated — per-occurrence RSVP is not yet supported. "
-            "Note: Fastmail does NOT auto-send an iTIP REPLY email to the "
-            "organizer on PARTSTAT change. If the organizer needs to know "
-            "you responded, follow up with an explicit email via email_send."
+            "line matching this account's email AND (v0.5.2.1+) sends an iTIP "
+            "REPLY email to the organizer so their calendar reflects your "
+            "response. Set notify_organizer=false to skip the email and only "
+            "update the local calendar. For recurring events, the master is "
+            "updated — per-occurrence RSVP is not yet supported."
         ),
         inputSchema={
             "type": "object",
@@ -597,6 +693,16 @@ TOOLS = [
                     "type": "string",
                     "enum": ["accepted", "tentative", "declined"],
                     "description": "Response status",
+                },
+                "notify_organizer": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": (
+                        "Send an iTIP REPLY email to the organizer so their "
+                        "calendar auto-updates. Set to false to skip the email "
+                        "and only update the local calendar. Safely no-op if "
+                        "the event has no ORGANIZER."
+                    ),
                 },
             },
             "required": ["event_uid", "response"],
@@ -1004,15 +1110,15 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
 
         elif name == "calendar_rsvp":
             cal = _get_caldav()
-            ok = cal.rsvp(
+            jmap = await _get_jmap()
+            result = await _rsvp_with_notification(
+                cal=cal,
+                jmap=jmap,
                 event_uid=arguments["event_uid"],
                 response=arguments["response"],
+                notify_organizer=arguments.get("notify_organizer", True),
             )
-            return _text({
-                "ok": ok,
-                "event_uid": arguments["event_uid"],
-                "response": arguments["response"],
-            })
+            return _text(result)
 
         elif name == "email_mailboxes":
             jmap = await _get_jmap()

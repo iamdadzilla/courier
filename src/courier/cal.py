@@ -709,6 +709,109 @@ END:VCALENDAR"""
             )
         return "\n".join(lines)
 
+    # ── v0.5.2.1: iTIP REPLY generator (Phase C.2) ─────────────────────
+
+    @staticmethod
+    def _extract_organizer_email(ical_text: str) -> str | None:
+        """Extract the organizer's email from an ``ORGANIZER`` line.
+
+        Handles both bare (``ORGANIZER:mailto:…``) and parameter-laden
+        (``ORGANIZER;CN="Alice":mailto:…``) forms. Case-insensitive on
+        the ``mailto:`` scheme. Returns ``None`` if no ORGANIZER present.
+        """
+        for line in ical_text.splitlines():
+            line = line.rstrip("\r")
+            if line.startswith("ORGANIZER:") or line.startswith("ORGANIZER;"):
+                idx = line.lower().find("mailto:")
+                if idx >= 0:
+                    return line[idx + len("mailto:"):].strip()
+        return None
+
+    @staticmethod
+    def _extract_event_summary(ical_text: str) -> str:
+        """Extract the first SUMMARY line's value. Returns '' if absent."""
+        for line in ical_text.splitlines():
+            line = line.rstrip("\r")
+            if line.startswith("SUMMARY:"):
+                return line[len("SUMMARY:"):]
+        return ""
+
+    @staticmethod
+    def _build_itip_reply(
+        source_ical: str,
+        attendee_email: str,
+        partstat: str,
+        now_iso: str | None = None,
+    ) -> str:
+        """Compose an iTIP REPLY VCALENDAR from the source event's iCal.
+
+        Per RFC 5546, a REPLY carries exactly one ATTENDEE line — the
+        responder's — with the new PARTSTAT. Other attendee entries are
+        stripped. METHOD:REPLY is set at VCALENDAR level so receiving
+        mail clients (Outlook, Google Calendar, Apple) auto-process it.
+
+        Pure string transform — testable without network. ``now_iso``
+        enables deterministic DTSTAMP in tests; production calls should
+        leave it ``None`` to use current UTC.
+
+        Raises ``ValueError`` on invalid ``partstat`` (not one of
+        ACCEPTED/TENTATIVE/DECLINED), missing UID, or missing ORGANIZER.
+        """
+        if partstat not in ("ACCEPTED", "TENTATIVE", "DECLINED"):
+            raise ValueError(
+                "partstat must be ACCEPTED, TENTATIVE, or DECLINED "
+                f"(got {partstat!r})"
+            )
+
+        fields: dict[str, str] = {}
+        for raw in source_ical.splitlines():
+            line = raw.rstrip("\r")
+            if line.startswith("UID:"):
+                fields["UID"] = line[len("UID:"):]
+            elif line.startswith("ORGANIZER:") or line.startswith("ORGANIZER;"):
+                fields["ORGANIZER"] = line
+            elif line.startswith("SUMMARY:"):
+                fields["SUMMARY"] = line[len("SUMMARY:"):]
+            elif line.startswith("DTSTART:") or line.startswith("DTSTART;"):
+                fields["DTSTART"] = line
+            elif line.startswith("DTEND:") or line.startswith("DTEND;"):
+                fields["DTEND"] = line
+            elif line.startswith("SEQUENCE:"):
+                fields["SEQUENCE"] = line[len("SEQUENCE:"):]
+
+        uid = fields.get("UID", "")
+        if not uid:
+            raise ValueError("Source iCal missing UID — cannot build REPLY")
+        organizer_line = fields.get("ORGANIZER", "")
+        if not organizer_line:
+            raise ValueError(
+                "Source iCal missing ORGANIZER — no REPLY target"
+            )
+
+        if now_iso is None:
+            now_iso = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+
+        out_lines = [
+            "BEGIN:VCALENDAR",
+            "PRODID:-//Courier//AI-Native Calendar//EN",
+            "VERSION:2.0",
+            "METHOD:REPLY",
+            "BEGIN:VEVENT",
+            f"UID:{uid}",
+            f"DTSTAMP:{now_iso}",
+            organizer_line,
+            f"ATTENDEE;PARTSTAT={partstat}:mailto:{attendee_email}",
+        ]
+        if "SUMMARY" in fields:
+            out_lines.append(f"SUMMARY:{fields['SUMMARY']}")
+        if "DTSTART" in fields:
+            out_lines.append(fields["DTSTART"])
+        if "DTEND" in fields:
+            out_lines.append(fields["DTEND"])
+        out_lines.append(f"SEQUENCE:{fields.get('SEQUENCE', '0')}")
+        out_lines.extend(["END:VEVENT", "END:VCALENDAR"])
+        return "\r\n".join(out_lines) + "\r\n"
+
     def _find_event_by_uid(self, uid: str):
         """Return ``(calendar, event)`` for a UID, or ``None`` if not found.
 
