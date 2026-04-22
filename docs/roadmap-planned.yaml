@@ -30,22 +30,29 @@ releases:
         notes: Probe documented Fastmail doesn't auto-send; Phase C.2 (Courier-built REPLY) deferred
 
   v0.5.1:
-    target: TBD post-v0.5
-    theme: HTML email body support
+    target: TBD (active pain — ship soon)
+    theme: Inbox overflow fix
     features:
-      - area: email
-        label: content_type="text/html" on all four write tools
-        notes: email_send / email_reply / email_forward / email_draft with auto-generated plain-text fallback
-        issue: 12
+      - tool: email_inbox
+        area: email
+        notes: Add snippet-only mode (subject/from/date/triage_reason/~200-char snippet); full body opt-in via email_read. Cuts payload ~10x for HTML-heavy inboxes. Incident 2026-04-22 showed silent failure on overflow.
+        issue: 25
+      - area: sweep
+        label: Fallback + disclosure when email_inbox overflows to persisted-output
+        notes: Vault-side sweep skill change; detect the overflow, run targeted searches, surface the gap in the briefing. Tracked in `.skills/skills/sweep/SKILL.md` Error Handling.
 
   v0.5.2:
     target: TBD
-    theme: Recurrence + iTIP follow-ups
+    theme: Recurrence + iTIP + HTML
     features:
       - area: calendar
         label: Per-occurrence recurrence editing (RECURRENCE-ID overrides)
       - area: calendar
         label: iTIP REPLY generator (Phase C.2) — build + send REPLY to organizer on RSVP
+      - area: email
+        label: content_type="text/html" on all four write tools
+        notes: email_send / email_reply / email_forward / email_draft with auto-generated plain-text fallback (bumped from v0.5.1 to make room for the inbox overflow fix)
+        issue: 12
 
   v0.6:
     target: 2026-05-15
