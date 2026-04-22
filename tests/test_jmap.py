@@ -152,6 +152,38 @@ class TestEmailSummary:
         expected = {"id", "thread_id", "from", "to", "subject", "date", "body", "unread", "flagged", "has_attachment", "attachments"}
         assert set(s.keys()) == expected
 
+    # v0.5.1: body omission + default-snippet size ────────────────────────
+
+    def test_summary_include_body_false_omits_body_key(self):
+        """body_mode=none on the MCP tool passes include_body=False here."""
+        e = make_email(body_text="x" * 500)
+        s = e.summary(include_body=False)
+        assert "body" not in s
+        # Other fields still present
+        assert "subject" in s
+        assert "from" in s
+
+    def test_summary_default_max_body_is_snippet_size(self):
+        """Default max_body should be a snippet (~200 chars), not 500.
+
+        Incident 2026-04-22: 50 emails × 500-char bodies overflowed the
+        inline-read budget. Shorter default keeps email_inbox a triage
+        surface, not a full-read surface.
+        """
+        e = make_email(body_text="x" * 1000)
+        s = e.summary()
+        # Ellipsis adds 3; assert body length ≤ ~220 to catch the default
+        assert len(s["body"]) <= 220, (
+            f"summary default body too large: {len(s['body'])} chars. "
+            "Default max_body should be ≤200 for snippet semantics."
+        )
+
+    def test_summary_include_body_false_ignores_max_body(self):
+        """When body is omitted, max_body is irrelevant — no key emitted."""
+        e = make_email(body_text="x" * 5000)
+        s = e.summary(include_body=False, max_body=9999)
+        assert "body" not in s
+
 
 # ── Calendar invite MIME detection ─────────────────────────────────────────
 

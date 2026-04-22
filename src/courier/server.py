@@ -123,12 +123,28 @@ TOOLS = [
     # Email - Read
     Tool(
         name="email_inbox",
-        description="Get inbox emails, triaged by priority. Returns emails grouped as: urgent, needs_reply, actionable, fyi, bulk.",
+        description=(
+            "Get inbox emails, triaged by priority. Returns emails grouped as: "
+            "urgent, needs_reply, actionable, fyi, bulk. "
+            "Default `body_mode=\"snippet\"` returns a 200-char body snippet per "
+            "email — triage-surface only. For full body use `email_read(email_id)`. "
+            "Use `body_mode=\"none\"` to skip bodies entirely (smallest payload) "
+            "when sender + subject + triage_reason are enough."
+        ),
         inputSchema={
             "type": "object",
             "properties": {
                 "limit": {"type": "integer", "description": "Max emails to fetch", "default": 50},
                 "unread_only": {"type": "boolean", "description": "Only unread emails", "default": False},
+                "body_mode": {
+                    "type": "string",
+                    "enum": ["snippet", "none"],
+                    "default": "snippet",
+                    "description": (
+                        "How much body to include. 'snippet' = 200-char preview; "
+                        "'none' = omit body entirely (smallest payload)."
+                    ),
+                },
             },
         },
     ),
@@ -648,12 +664,24 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
             if arguments.get("unread_only"):
                 emails = [e for e in emails if e.is_unread]
 
+            # v0.5.1: body_mode controls payload size.
+            # "snippet" (default) → 200-char body excerpt; "none" → body omitted.
+            body_mode = arguments.get("body_mode", "snippet")
+            if body_mode == "none":
+                summary_kwargs = {"include_body": False}
+            elif body_mode == "snippet":
+                summary_kwargs = {"max_body": 200}
+            else:
+                raise ValueError(
+                    f"body_mode must be 'snippet' or 'none' (got {body_mode!r})"
+                )
+
             buckets = classify_batch(emails, state, jmap.session.account_id)
             result = {}
             for classification, items in buckets.items():
                 if items:
                     result[classification] = [
-                        {**e.summary(), "triage_reason": t.reason}
+                        {**e.summary(**summary_kwargs), "triage_reason": t.reason}
                         for e, t in items
                     ]
             return _text(result)

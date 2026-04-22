@@ -80,22 +80,40 @@ class Email:
     reply_to_addrs: list[str] = field(default_factory=list)
     blob_id: str = ""  # RFC 8621 §4.1.1 — reference to the raw RFC 5322 MIME
 
-    def summary(self, max_body: int = 500) -> dict[str, Any]:
-        """Token-efficient representation for context windows."""
-        body = self.body_text[:max_body] + ("..." if len(self.body_text) > max_body else "")
-        return {
+    def summary(
+        self,
+        max_body: int = 200,
+        include_body: bool = True,
+    ) -> dict[str, Any]:
+        """Token-efficient representation for context windows.
+
+        ``max_body`` defaults to 200 for snippet semantics (v0.5.1) — a tight
+        triage-surface bound that keeps ``email_inbox(limit=50)`` inline-readable
+        even on HTML-heavy inboxes. Callers that need more characters should
+        use ``email_read(email_id)`` instead; that's the full-read path.
+
+        ``include_body=False`` omits the body entirely (v0.5.1 — used by
+        ``email_inbox(body_mode="none")``). Metadata only; useful when triage
+        can decide from sender/subject/reason alone.
+        """
+        result: dict[str, Any] = {
             "id": self.id,
             "thread_id": self.thread_id,
             "from": f"{self.from_name} <{self.from_address}>" if self.from_name else self.from_address,
             "to": self.to,
             "subject": self.subject,
             "date": self.date,
-            "body": body,
             "unread": self.is_unread,
             "flagged": self.is_flagged,
             "has_attachment": self.has_attachment,
             "attachments": [a.summary_dict() for a in self.attachments],
         }
+        if include_body:
+            body = self.body_text[:max_body] + (
+                "..." if len(self.body_text) > max_body else ""
+            )
+            result["body"] = body
+        return result
 
 
 def _first_or_str(value: Any) -> str | None:
