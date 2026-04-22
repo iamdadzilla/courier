@@ -7,6 +7,7 @@ just enough of RFC 8620/8621 to be a complete email client — no more.
 from __future__ import annotations
 
 import asyncio
+import html as _html
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -15,6 +16,52 @@ from typing import Any
 import httpx
 
 from .config import AccountConfig
+
+
+# ── v0.5.2: HTML email body support ─────────────────────────────────
+
+
+_VALID_CONTENT_TYPES = ("text/plain", "text/html")
+
+
+def _validate_content_type(content_type: str) -> None:
+    """Raise ValueError if content_type isn't one of the two allowed values."""
+    if content_type not in _VALID_CONTENT_TYPES:
+        raise ValueError(
+            f"content_type must be one of {_VALID_CONTENT_TYPES!r} "
+            f"(got {content_type!r})"
+        )
+
+
+def _build_email_body(
+    body: str, content_type: str
+) -> tuple[list[dict[str, str]], list[dict[str, str]] | None, dict[str, dict[str, str]]]:
+    """Build the (textBody, htmlBody, bodyValues) triple for an Email/set payload.
+
+    Plain mode: textBody only, single part.
+    HTML mode: multipart/alternative — htmlBody holds the raw HTML, textBody
+    gets an auto-generated plain-text twin via ``JMAPClient._strip_to_text``.
+
+    Pure function — no network, no JMAP client needed. Feeds directly into
+    the email_obj dict inside create_draft / reply_to / forward.
+    """
+    _validate_content_type(content_type)
+    if content_type == "text/plain":
+        return (
+            [{"partId": "body", "type": "text/plain"}],
+            None,
+            {"body": {"value": body}},
+        )
+    # text/html: multipart/alternative
+    plain_fallback = JMAPClient._strip_to_text(body)
+    return (
+        [{"partId": "text", "type": "text/plain"}],
+        [{"partId": "html", "type": "text/html"}],
+        {
+            "text": {"value": plain_fallback},
+            "html": {"value": body},
+        },
+    )
 
 
 @dataclass
@@ -139,6 +186,62 @@ class JMAPClient:
         "bodyValues", "keywords", "hasAttachment", "inReplyTo", "references",
         "size", "messageId", "replyTo",
     ]
+
+    # ── v0.5.2: HTML body support — stripper for plain-text fallback ─────
+
+    @staticmethod
+    def _strip_to_text(html: str) -> str:
+        """Zero-dep HTML → readable plain-text fallback.
+
+        Used to auto-generate the ``textBody`` twin of an HTML ``htmlBody``
+        in ``multipart/alternative`` sends — so plain-text-only receivers
+        still get a legible version.
+
+        Rules (applied in order):
+          1. Decode HTML entities via ``html.unescape``.
+          2. Anchors become ``text (url)`` — link destinations are
+             important enough to keep inline.
+          3. ``<br>``, ``<br/>``, ``<br />`` → single newline.
+          4. ``<li>`` → ``\\n- `` (dash bullet).
+          5. Block-closing tags (``</p>``, ``</div>``, ``</h1>..</h6>``,
+             ``</ul>``, ``</ol>``, ``</blockquote>``) → paragraph break.
+          6. All remaining tags are dropped.
+          7. Runs of 3+ newlines collapse to exactly 2.
+          8. Leading/trailing whitespace trimmed.
+
+        Not a full HTML → Markdown converter. Good enough for what typical
+        email clients send (paragraphs, bold, lists, links). If we see
+        messages in the wild that strip badly, replace with ``html2text``.
+        """
+        if not html:
+            return ""
+
+        # 2. Anchors first (before dropping tags) so href survives.
+        s = re.sub(
+            r"<a\s+[^>]*?href=['\"]([^'\"]+)['\"][^>]*>(.*?)</a>",
+            r"\2 (\1)",
+            html,
+            flags=re.DOTALL | re.IGNORECASE,
+        )
+        # 3. Line breaks.
+        s = re.sub(r"<br\s*/?>", "\n", s, flags=re.IGNORECASE)
+        # 4. List items — one per line, dash bullet.
+        s = re.sub(r"<li[^>]*>", "\n- ", s, flags=re.IGNORECASE)
+        # 5. Block-closing tags → paragraph break.
+        s = re.sub(
+            r"</(p|div|h[1-6]|ul|ol|blockquote|tr)>",
+            "\n\n",
+            s,
+            flags=re.IGNORECASE,
+        )
+        # 6. Everything else: drop the tag, keep content.
+        s = re.sub(r"<[^>]+>", "", s)
+        # 1. Decode entities after tag removal so raw entities in text survive.
+        s = _html.unescape(s)
+        # 7. Collapse runs of 3+ newlines.
+        s = re.sub(r"\n{3,}", "\n\n", s)
+        # 8. Trim overall.
+        return s.strip()
 
     def __init__(self, account: AccountConfig):
         self.account = account
@@ -328,10 +431,18 @@ class JMAPClient:
         body: str,
         cc: list[dict[str, str]] | None,
         include_quote: bool = False,
+        content_type: str = "text/plain",
     ) -> dict[str, Any]:
         """Compose reply fields from the original email.
 
         Returns a dict with keys: subject, in_reply_to, references, to, cc, body.
+
+        ``content_type`` (v0.5.2) determines how ``include_quote`` renders the
+        quoted-original block:
+          - ``"text/plain"``: ``> ``-prefixed attribution + body_text lines
+          - ``"text/html"``: ``<blockquote><pre>…</pre></blockquote>`` with
+            HTML-escaped body_text, since we don't retain the original's HTML
+            body. Loses original formatting but is injection-safe.
         """
         # Subject: add "Re: " if not already there (case-insensitive)
         subj = original.subject or ""
@@ -357,14 +468,28 @@ class JMAPClient:
                 to_entry["name"] = original.from_name
             to = [to_entry]
 
-        # Body: optionally prepend quoted original
+        # Body: optionally prepend quoted original. Shape depends on content_type.
         if include_quote and original.body_text:
-            attribution = (
-                f"On {original.date}, {original.from_name} "
-                f"<{original.from_address}> wrote:\n"
-            )
-            quoted = "\n".join(f"> {line}" for line in original.body_text.splitlines())
-            body = f"{body}\n\n{attribution}{quoted}"
+            if content_type == "text/html":
+                escaped = _html.escape(original.body_text)
+                attribution = (
+                    f"On {_html.escape(original.date)}, "
+                    f"{_html.escape(original.from_name)} "
+                    f"&lt;{_html.escape(original.from_address)}&gt; wrote:"
+                )
+                body = (
+                    f"{body}<br><br>{attribution}"
+                    f"<blockquote><pre>{escaped}</pre></blockquote>"
+                )
+            else:
+                attribution = (
+                    f"On {original.date}, {original.from_name} "
+                    f"<{original.from_address}> wrote:\n"
+                )
+                quoted = "\n".join(
+                    f"> {line}" for line in original.body_text.splitlines()
+                )
+                body = f"{body}\n\n{attribution}{quoted}"
 
         return {
             "subject": reply_subject,
@@ -957,23 +1082,35 @@ class JMAPClient:
         references: list[str] | None = None,
         from_addr: dict[str, str] | None = None,
         attachments: list[dict[str, Any]] | None = None,
+        content_type: str = "text/plain",
     ) -> str:
         """Create a draft email. Returns the draft email ID.
 
         attachments: list of {blobId, type, name, size?} dicts. Blobs must be
         uploaded first via upload_blob(). For convenience use send_email() with
         file paths.
+
+        content_type (v0.5.2): ``"text/plain"`` (default) sends body as plain
+        text unchanged. ``"text/html"`` sends the body as HTML with an
+        auto-generated plain-text fallback — proper ``multipart/alternative``
+        so every receiver client renders correctly. Anything else raises
+        ``ValueError``.
         """
         drafts_id = await self.get_mailbox_id("drafts")
 
+        text_body, html_body, body_values = _build_email_body(
+            body=body, content_type=content_type,
+        )
         email_obj: dict[str, Any] = {
             "mailboxIds": {drafts_id: True},
             "to": to,
             "subject": subject,
-            "textBody": [{"partId": "body", "type": "text/plain"}],
-            "bodyValues": {"body": {"value": body}},
+            "textBody": text_body,
+            "bodyValues": body_values,
             "keywords": {"$draft": True},
         }
+        if html_body is not None:
+            email_obj["htmlBody"] = html_body
         if from_addr:
             email_obj["from"] = [from_addr]
         if cc:
@@ -1022,11 +1159,14 @@ class JMAPClient:
         identity_id: str | None = None,
         attachment_paths: list[str] | None = None,
         attachments: list[dict[str, Any]] | None = None,
+        content_type: str = "text/plain",
     ) -> str:
         """Create and send an email. Returns the sent email ID.
 
         attachment_paths: list of local file paths — uploaded and attached.
         attachments: list of pre-uploaded blob dicts (bypasses upload).
+        content_type (v0.5.2): ``"text/plain"`` (default) or ``"text/html"``
+        for multipart/alternative with auto-generated plain fallback.
         """
         import mimetypes
         import os
@@ -1052,6 +1192,7 @@ class JMAPClient:
             to=to, subject=subject, body=body,
             cc=cc, in_reply_to=in_reply_to, references=references,
             attachments=resolved_attachments or None,
+            content_type=content_type,
         )
 
         # Get identity for sending
@@ -1097,16 +1238,23 @@ class JMAPClient:
         send: bool = False,
         include_quote: bool = False,
         cc: list[dict[str, str]] | None = None,
+        content_type: str = "text/plain",
     ) -> dict[str, str]:
         """Reply to an email (threaded). Returns {id, status}.
 
         Pulls the original's Message-ID, References, Reply-To, From, and
         Subject; builds In-Reply-To and References correctly; composes the
         reply body; then creates a draft (send=False) or sends (send=True).
+
+        content_type (v0.5.2): ``"text/plain"`` or ``"text/html"``. When
+        ``include_quote=True``, the quoted-original block is rendered as
+        ``> ``-prefixed lines (plain) or ``<blockquote><pre>…</pre>
+        </blockquote>`` with HTML-escaped body (html).
         """
         original = await self.get_email(email_id)
         composed = self._build_reply_headers(
-            original, body=body, cc=cc, include_quote=include_quote,
+            original, body=body, cc=cc,
+            include_quote=include_quote, content_type=content_type,
         )
         if send:
             new_id = await self.send_email(
@@ -1116,6 +1264,7 @@ class JMAPClient:
                 cc=composed["cc"],
                 in_reply_to=composed["in_reply_to"],
                 references=composed["references"],
+                content_type=content_type,
             )
             return {"id": new_id, "status": "sent"}
         else:
@@ -1126,6 +1275,7 @@ class JMAPClient:
                 cc=composed["cc"],
                 in_reply_to=composed["in_reply_to"],
                 references=composed["references"],
+                content_type=content_type,
             )
             return {"id": draft_id, "status": "draft"}
 
@@ -1137,6 +1287,7 @@ class JMAPClient:
         include_original: bool = True,
         send: bool = False,
         cc: list[str] | None = None,
+        content_type: str = "text/plain",
     ) -> dict[str, str]:
         """Forward an email, optionally re-attaching the original as .eml.
 
@@ -1144,6 +1295,8 @@ class JMAPClient:
         When ``include_original`` is True, the original's raw RFC 5322 MIME
         is downloaded via ``Email.blobId`` and re-uploaded as a
         ``message/rfc822`` attachment.
+
+        content_type (v0.5.2): ``"text/plain"`` or ``"text/html"``.
 
         Returns ``{"id": <email_id>, "status": "draft" | "sent"}``.
         """
@@ -1183,6 +1336,7 @@ class JMAPClient:
                 cc=headers["cc"],
                 references=headers["references"],
                 attachments=attachments,
+                content_type=content_type,
             )
             return {"id": new_id, "status": "sent"}
         else:
@@ -1193,6 +1347,7 @@ class JMAPClient:
                 cc=headers["cc"],
                 references=headers["references"],
                 attachments=attachments,
+                content_type=content_type,
             )
             return {"id": draft_id, "status": "draft"}
 

@@ -358,6 +358,7 @@ async def cmd_forward(args):
             cc=cc,
             include_original=not args.no_original,
             send=args.send,
+            content_type="text/html" if args.html else "text/plain",
         )
         print(f"{result['status']}: {result['id']}")
 
@@ -778,6 +779,7 @@ async def cmd_reply(args):
             body=body,
             send=args.send,
             include_quote=args.include_quote,
+            content_type="text/html" if args.html else "text/plain",
         )
         print(f"Reply {result['status']}: {result['id']}")
 
@@ -857,6 +859,11 @@ def main():
         "--no-original",
         action="store_true",
         help="Skip re-attaching the original .eml",
+    )
+    p.add_argument(
+        "--html",
+        action="store_true",
+        help="Send body as text/html with auto-generated plain-text fallback",
     )
 
     # read
@@ -966,6 +973,11 @@ def main():
     p.add_argument("--send", action="store_true", help="Send immediately (default: draft)")
     p.add_argument("--include-quote", action="store_true", help="Prepend quoted original")
     p.add_argument("--stdin", action="store_true", help="Read body from stdin")
+    p.add_argument(
+        "--html",
+        action="store_true",
+        help="Send body as text/html with auto-generated plain-text fallback",
+    )
 
     # test-cleanup
     p = sub.add_parser(
