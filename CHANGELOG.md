@@ -3,6 +3,72 @@
 All notable changes to Courier are documented here. Format loosely based on
 [Keep a Changelog](https://keepachangelog.com/); versioning follows SemVer.
 
+## [0.5.4] — 2026-04-28
+
+Library mode — Courier now ships a synchronous Python API alongside the
+existing CLI and MCP surfaces. Unblocks the `Documents/email-triage/`
+launchd script (every 15 minutes) so it can read, tag, and archive
+without shelling out to the CLI or running an MCP server.
+
+### Added
+
+- **`courier.Client`** — synchronous Python client. Reads
+  `~/.config/courier/config.json` automatically, shares the
+  watermark DB at `~/.config/courier/courier.db` with the MCP
+  server, and reuses the underlying async `JMAPClient` via a
+  private event loop (single-threaded; httpx connection persists
+  across calls).
+- **`courier.Email`** — flat library-mode dataclass distinct from
+  the internal `jmap.Email` MCP shape. Fields: `id`, `thread_id`,
+  `from_address`, `subject`, `body_snippet` (first 500 chars),
+  `received_at`, `is_read`, `labels` (resolved mailbox names),
+  `has_ics`, `classification`, `confidence`. The two classification
+  fields are always `"unknown"` / `0.0` — the triage consumer runs
+  its own YAML rules engine, so spending cycles on Courier's
+  classifier here would be wasted work.
+- **Methods on `Client`** (sync):
+  - `status()` — health check, returns
+    `{"jmap_connected", "caldav_connected", "account"}`. Never
+    raises; `caldav_connected` is a configured-only check (does the
+    account have an `app_password` set) since the library doesn't
+    make CalDAV calls.
+  - `email_inbox(limit=50)` — current inbox, newest first.
+  - `email_new(limit=50)` — inbox emails since last call,
+    advancing the watermark on the way out (shares state with the
+    MCP `email_new` tool).
+  - `email_sent_since(after, limit=200)` — Sent-folder messages
+    after an ISO-8601 timestamp.
+  - `email_label(email_ids, labels, add=True)` — add or remove
+    mailbox memberships (Fastmail's user labels are mailboxes via
+    JMAP). Mirrors the MCP `email_label` tool's semantics.
+  - `email_archive(email_ids)` — move to Archive (batch).
+  - `email_mark_read(email_ids)` — set `$seen` (batch).
+  - `close()` / context-manager support — releases the JMAP HTTP
+    client, the event loop, and the SQLite connection. Idempotent;
+    post-close calls raise `RuntimeError`.
+- **`tests/test_client.py`** — 23 unit tests covering email
+  conversion, account resolution, status surface, watermark
+  advance/filter behavior, mutation pass-through, and lifecycle.
+
+### Import paths
+
+```python
+from courier import Client, Email       # preferred
+from courier.client import Client       # also fine
+```
+
+### Non-goals (deliberately out of scope)
+
+CalDAV operations, send/draft/forward, contact search, multi-account
+in a single `Client`. The library-mode surface is exactly what the
+triage system uses today — extending it is straightforward when a
+real consumer asks.
+
+### Errors
+
+All read/mutation methods raise on failure — no error dicts. Only
+`status()` swallows exceptions into `False` flags (that's its job).
+
 ## [0.5.2.1] — 2026-04-22
 
 Phase C.2 — Courier now sends iTIP REPLY emails to organizers when an
