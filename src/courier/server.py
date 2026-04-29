@@ -428,11 +428,25 @@ TOOLS = [
     # Email - Write
     Tool(
         name="email_archive",
-        description="Archive emails (batch). Moves to Archive mailbox.",
+        description=(
+            "Archive emails (batch). Moves to Archive mailbox. Pass "
+            "`labels` to atomically tag the archived emails with one or "
+            "more user labels (e.g. ['auto-filed']) — required if you want "
+            "the label to survive the archive, since archive is otherwise "
+            "destructive of non-target mailbox memberships."
+        ),
         inputSchema={
             "type": "object",
             "properties": {
                 "email_ids": {"type": "array", "items": {"type": "string"}, "description": "Email IDs to archive"},
+                "labels": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": (
+                        "Optional user labels (mailbox names) to add "
+                        "atomically with the archive."
+                    ),
+                },
             },
             "required": ["email_ids"],
         },
@@ -990,7 +1004,13 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
         elif name == "email_archive":
             jmap = await _get_jmap()
             ids = _ensure_list(arguments["email_ids"])
-            await jmap.archive(ids)
+            labels = arguments.get("labels")
+            label_names = _ensure_list(labels) if labels else None
+            await jmap.archive(ids, label_names=label_names)
+            if label_names:
+                return _text(
+                    f"Archived {len(ids)} emails with labels {label_names}"
+                )
             return _text(f"Archived {len(ids)} emails")
 
         elif name == "email_trash":

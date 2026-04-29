@@ -89,3 +89,16 @@ def test_inbox_meta_uses_raw_emails_not_filtered():
     # saturated would be False. The contract is: pass raw, not filtered.
     assert meta["saturated"] is True
     assert meta["returned"] == 5
+
+
+def test_email_archive_tool_accepts_labels():
+    """v0.5.5: email_archive must expose a `labels` array parameter."""
+    from courier.server import TOOLS
+
+    archive_tool = next(t for t in TOOLS if t.name == "email_archive")
+    props = archive_tool.inputSchema["properties"]
+    assert "labels" in props
+    assert props["labels"]["type"] == "array"
+    assert props["labels"]["items"] == {"type": "string"}
+    # email_ids stays required, labels stays optional.
+    assert archive_tool.inputSchema["required"] == ["email_ids"]

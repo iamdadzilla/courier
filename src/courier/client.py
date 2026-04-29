@@ -248,11 +248,21 @@ class Client:
 
         self._run(_do)
 
-    def email_archive(self, email_ids: list[str]) -> None:
-        """Move emails to the Archive mailbox (batch)."""
+    def email_archive(
+        self,
+        email_ids: list[str],
+        labels: list[str] | None = None,
+    ) -> None:
+        """Move emails to the Archive mailbox (batch).
+
+        If ``labels`` is given, also add those user-label mailboxes in the
+        same atomic ``Email/set`` patch. Without ``labels``, archive is
+        destructive of all other memberships — so a separate
+        ``email_label`` call before archive will be silently undone.
+        """
         async def _do() -> None:
             jmap = await self._ensure_jmap()
-            await jmap.archive(email_ids)
+            await jmap.archive(email_ids, label_names=labels)
 
         self._run(_do)
 
