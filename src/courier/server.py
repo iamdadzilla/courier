@@ -642,7 +642,8 @@ TOOLS = [
             "Update fields on an existing event. Supported fields: summary, "
             "start, end, location, description, attendees, show_as. "
             "Omitted fields are left unchanged. For recurring events, updates "
-            "the master VEVENT only — per-occurrence editing is v0.5.2 scope."
+            "the master VEVENT only — per-occurrence editing (RECURRENCE-ID "
+            "overrides) is planned for v0.6."
         ),
         inputSchema={
             "type": "object",
