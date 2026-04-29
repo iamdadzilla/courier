@@ -23,7 +23,49 @@ from .triage import classify_batch
 
 # ── Server setup ─────────────────────────────────────────────────────
 
-app = Server("courier")
+app = Server(
+    "courier",
+    instructions=(
+        "Courier is an AI-native email & calendar client over JMAP and CalDAV. "
+        "Triage-first: prefer minimal-payload reads and reach for full bodies "
+        "only when needed.\n"
+        "\n"
+        "Email — recurring checks:\n"
+        "  • email_new (watermark-based) is the default for 'what's new since "
+        "last check' — payload is tiny and idempotent across runs.\n"
+        "  • email_inbox is a triage surface: 200-char snippets, not full bodies. "
+        "Default limit is 100. Check `_meta.saturated` to detect truncation.\n"
+        "  • email_read(email_id) for any specific message that needs the full "
+        "body. email_thread_digest(thread_id) for token-budgeted thread reads.\n"
+        "\n"
+        "Email — sent-mail and search:\n"
+        "  • email_sent_since(after) is the cross-reference primitive for "
+        "'what have I sent recently' — do NOT use email_search(from=me).\n"
+        "  • email_search is general-purpose; prefer the dedicated tools above "
+        "when they fit.\n"
+        "\n"
+        "Email — write:\n"
+        "  • email_reply, email_forward, email_send, email_draft all accept "
+        "content_type='text/html' for HTML bodies (multipart/alternative with "
+        "auto plain-text fallback).\n"
+        "  • email_archive / email_trash / email_mark_read / email_move / "
+        "email_label are batch-friendly.\n"
+        "\n"
+        "Calendar:\n"
+        "  • Read: calendar_today / calendar_week / calendar_events.\n"
+        "  • Write: calendar_create / calendar_update / calendar_move / "
+        "calendar_delete.\n"
+        "  • RSVP: calendar_rsvp updates PARTSTAT and (default) sends an iTIP "
+        "REPLY to the organizer so their calendar reflects your response. "
+        "Pass notify_organizer=false to skip the email.\n"
+        "  • Availability: calendar_free (single account) and calendar_free_both "
+        "(intersect across primary + delegate accounts) — both respect "
+        "working-hours/days constraints.\n"
+        "\n"
+        "Errors are loud: tools raise on failure with messages that tell you "
+        "what's configured and what to do. Do not assume silent fallbacks."
+    ),
+)
 _config: CourierConfig | None = None
 _jmap: JMAPClient | None = None
 _caldav: CalDAVClient | None = None
