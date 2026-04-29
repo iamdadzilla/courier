@@ -875,6 +875,7 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
             state = _get_state()
             limit = arguments.get("limit", 100)
             emails = await jmap.list_emails(limit=limit)
+            raw_emails = emails  # capture before unread_only filter for _meta
 
             if arguments.get("unread_only"):
                 emails = [e for e in emails if e.is_unread]
@@ -897,7 +898,7 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
                         {**e.summary(**summary_kwargs), "triage_reason": t.reason}
                         for e, t in items
                     ]
-            result["_meta"] = _inbox_meta(emails, limit=limit)
+            result["_meta"] = _inbox_meta(raw_emails, limit=limit)
             return _text(result)
 
         elif name == "email_new":
