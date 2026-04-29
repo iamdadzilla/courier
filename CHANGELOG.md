@@ -3,6 +3,64 @@
 All notable changes to Courier are documented here. Format loosely based on
 [Keep a Changelog](https://keepachangelog.com/); versioning follows SemVer.
 
+## [0.5.3] — 2026-04-28
+
+Client-LLM guidance + saturation signal + release automation. Three
+small wins shipped together: the MCP manifest now teaches fresh
+clients how Courier is meant to be used, `email_inbox` no longer
+hides truncation, and tagged releases publish to PyPI automatically.
+
+### Added
+
+- **`Server(instructions=...)`** — Courier's MCP server now ships its
+  design principles (triage-first, `email_new` for recurring checks,
+  `email_read` for deep-read, `email_sent_since` for sent cross-ref,
+  HTML body support, calendar CRUD, RSVP semantics) in the MCP
+  manifest. Fresh clients pick this up without per-deployment config.
+  (Closes #28.)
+- **`email_inbox` `_meta` block** — every `email_inbox` response now
+  carries `_meta = {returned, limit, saturated, oldest_date}`.
+  `_meta.saturated` is `True` when the result hit the limit; the
+  caller can page back via `email_search(before=oldest_date)` or
+  re-query with a higher limit. Backward-compatible — the bucket keys
+  (`urgent`, `needs_reply`, `actionable`, `fyi`, `bulk`) are
+  unchanged. The saturation signal is computed against the raw
+  JMAP-returned list, not after `unread_only` filtering, so it
+  correctly reflects JMAP-level truncation regardless of filter.
+- **`email_inbox` default limit raised 50 → 100.** Snippet-mode
+  bodies keep payload small; doubling the default cuts the
+  saturation-hit rate without growing typical responses meaningfully.
+  (Closes #31.)
+- **PyPI release workflow** — pushing a `v*` tag now builds and
+  publishes to PyPI via Trusted Publishing (OIDC, no long-lived
+  token). Replaces the manual `python -m build && twine upload`
+  flow. One-time PyPI-side configuration of the Trusted Publisher
+  required to enable; see commit message for the URL.
+
+### Changed
+
+- `calendar_update` tool description: dropped the stale
+  "per-occurrence editing is v0.5.2 scope" note — that work is now
+  planned for v0.6.
+
+### Fixed
+
+- `tests/e2e/conftest.py` `pytest_collection_modifyitems` was
+  scoping its skip marker too broadly — it received the full session
+  item list (not just items under `tests/e2e/`) and indiscriminately
+  skipped every collected test. A bare `pytest` from the project
+  root now correctly runs the unit suite and skips only the e2e
+  tree. (Backported from the v0.5.4 work-branch where it was first
+  caught.)
+
+### Deferred to v0.6
+
+- Per-occurrence recurrence editing (RECURRENCE-ID overrides).
+  Originally scoped for v0.5.3; needs its own design doc covering
+  CalDAV PUT of master VCALENDAR with override VEVENTs, EXDATE for
+  delete-one, and interaction with iTIP REPLY for occurrence-specific
+  RSVPs.
+
 ## [0.5.2.1] — 2026-04-22
 
 Phase C.2 — Courier now sends iTIP REPLY emails to organizers when an
