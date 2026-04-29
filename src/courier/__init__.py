@@ -1,3 +1,6 @@
 """Courier — AI-native email & calendar client over JMAP and CalDAV."""
 
-__version__ = "0.5.3"
+from .client import Client, Email
+
+__all__ = ["Client", "Email"]
+__version__ = "0.5.4"

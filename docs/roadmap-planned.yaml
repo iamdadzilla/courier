@@ -63,6 +63,14 @@ releases:
         label: PyPI release workflow on tag push
         notes: New .github/workflows/publish.yml. Builds sdist+wheel and publishes to PyPI via Trusted Publishing (OIDC, no token in repo) when a `v*` tag is pushed. One-time PyPI-side configuration of the trusted publisher required outside this plan.
 
+  v0.5.4:
+    target: TBD
+    theme: Library mode (Python API surface)
+    features:
+      - area: infra
+        label: courier.Client — synchronous Python API for in-process consumers
+        notes: Sync Client + flat Email dataclass at the package root. Wraps the existing async JMAP client and shares the watermark DB. Unblocks Documents/email-triage/ launchd script (15-min cadence) so it doesn't have to shell out to the CLI or run MCP. Surface limited to read + tag + archive + mark-read; no CalDAV, no send/draft.
+
   v0.6:
     target: 2026-05-15
     theme: Reliability / CI
