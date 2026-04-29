@@ -1,28 +1,9 @@
-"""Tests for courier.server — helper functions and parameter coercion.
-
-We can't import courier.server directly in the test sandbox (requires `mcp` package).
-So we test _ensure_list by copying its logic here — the real function is identical.
-"""
+"""Unit tests for src/courier/server.py helpers."""
 
 from __future__ import annotations
 
-import json
-from typing import Any
-
-
-def _ensure_list(value: Any) -> list:
-    """Mirror of courier.server._ensure_list for testing."""
-    if isinstance(value, list):
-        return value
-    if isinstance(value, str):
-        try:
-            parsed = json.loads(value)
-            if isinstance(parsed, list):
-                return parsed
-        except (json.JSONDecodeError, TypeError):
-            pass
-        return [value]
-    return list(value)
+from courier.server import _ensure_list, _inbox_meta
+from tests.conftest import make_email
 
 
 class TestEnsureList:
@@ -46,3 +27,47 @@ class TestEnsureList:
 
     def test_tuple_coerced(self):
         assert _ensure_list(("a", "b")) == ["a", "b"]
+
+
+def test_inbox_meta_empty():
+    meta = _inbox_meta([], limit=100)
+    assert meta == {
+        "returned": 0,
+        "limit": 100,
+        "saturated": False,
+        "oldest_date": None,
+    }
+
+
+def test_inbox_meta_unsaturated():
+    emails = [
+        make_email(id="m1", date="2026-04-28T10:00:00Z"),
+        make_email(id="m2", date="2026-04-27T10:00:00Z"),
+    ]
+    meta = _inbox_meta(emails, limit=100)
+    assert meta == {
+        "returned": 2,
+        "limit": 100,
+        "saturated": False,
+        "oldest_date": "2026-04-27T10:00:00Z",
+    }
+
+
+def test_inbox_meta_saturated_at_limit():
+    # Newest-first ordering; oldest is at index -1.
+    emails = [
+        make_email(id=f"m{i}", date=f"2026-04-{28 - i:02d}T10:00:00Z")
+        for i in range(3)
+    ]
+    meta = _inbox_meta(emails, limit=3)
+    assert meta["saturated"] is True
+    assert meta["returned"] == 3
+    assert meta["oldest_date"] == "2026-04-26T10:00:00Z"
+
+
+def test_inbox_meta_default_limit_is_100():
+    """Sanity: the new default is 100 (was 50 in v0.5.2)."""
+    from courier.server import TOOLS
+
+    inbox_tool = next(t for t in TOOLS if t.name == "email_inbox")
+    assert inbox_tool.inputSchema["properties"]["limit"]["default"] == 100

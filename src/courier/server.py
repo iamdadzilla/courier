@@ -255,6 +255,22 @@ def _ensure_list(value: Any) -> list:
     return list(value)
 
 
+def _inbox_meta(emails: list, limit: int) -> dict[str, Any]:
+    """Build the `_meta` envelope for `email_inbox` responses.
+
+    `emails` is the raw list returned by JMAP, newest-first. The list
+    has already been limit-capped by the JMAP query, so saturation is
+    a length check; the oldest returned item is the truncation
+    boundary callers should use to page back further.
+    """
+    return {
+        "returned": len(emails),
+        "limit": limit,
+        "saturated": len(emails) >= limit,
+        "oldest_date": emails[-1].date if emails else None,
+    }
+
+
 # ── Tool definitions ─────────────────────────────────────────────────
 
 TOOLS = [
@@ -263,7 +279,11 @@ TOOLS = [
         name="email_inbox",
         description=(
             "Get inbox emails, triaged by priority. Returns emails grouped as: "
-            "urgent, needs_reply, actionable, fyi, bulk. "
+            "urgent, needs_reply, actionable, fyi, bulk, plus a `_meta` block "
+            "with {returned, limit, saturated, oldest_date}. Check "
+            "`_meta.saturated` to detect when the inbox has more emails than "
+            "the limit returned — call again with a higher limit or switch to "
+            "email_search by date range to recover the tail. "
             "Default `body_mode=\"snippet\"` returns a 200-char body snippet per "
             "email — triage-surface only. For full body use `email_read(email_id)`. "
             "Use `body_mode=\"none\"` to skip bodies entirely (smallest payload) "
@@ -272,7 +292,7 @@ TOOLS = [
         inputSchema={
             "type": "object",
             "properties": {
-                "limit": {"type": "integer", "description": "Max emails to fetch", "default": 50},
+                "limit": {"type": "integer", "description": "Max emails to fetch", "default": 100},
                 "unread_only": {"type": "boolean", "description": "Only unread emails", "default": False},
                 "body_mode": {
                     "type": "string",
@@ -853,14 +873,12 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
         if name == "email_inbox":
             jmap = await _get_jmap()
             state = _get_state()
-            limit = arguments.get("limit", 50)
+            limit = arguments.get("limit", 100)
             emails = await jmap.list_emails(limit=limit)
 
             if arguments.get("unread_only"):
                 emails = [e for e in emails if e.is_unread]
 
-            # v0.5.1: body_mode controls payload size.
-            # "snippet" (default) → 200-char body excerpt; "none" → body omitted.
             body_mode = arguments.get("body_mode", "snippet")
             if body_mode == "none":
                 summary_kwargs = {"include_body": False}
@@ -872,13 +890,14 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
                 )
 
             buckets = classify_batch(emails, state, jmap.session.account_id)
-            result = {}
+            result: dict[str, Any] = {}
             for classification, items in buckets.items():
                 if items:
                     result[classification] = [
                         {**e.summary(**summary_kwargs), "triage_reason": t.reason}
                         for e, t in items
                     ]
+            result["_meta"] = _inbox_meta(emails, limit=limit)
             return _text(result)
 
         elif name == "email_new":
