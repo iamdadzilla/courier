@@ -1031,10 +1031,60 @@ class JMAPClient:
         """Flag/star emails (batch)."""
         await self.set_keywords(email_ids, {"$flagged": True})
 
-    async def archive(self, email_ids: list[str]) -> None:
-        """Archive emails — move to Archive mailbox (batch)."""
-        archive_id = await self.get_mailbox_id("archive")
-        await self.move_emails(email_ids, archive_id)
+    async def archive(
+        self,
+        email_ids: list[str],
+        label_names: list[str] | None = None,
+    ) -> None:
+        """Archive emails — move to Archive mailbox (batch).
+
+        If ``label_names`` is given, also add those user-label mailboxes in
+        the same ``Email/set`` patch. Without this, a "label then archive"
+        sequence loses the label, because the archive move is destructive
+        of all non-target memberships.
+        """
+        if not label_names:
+            archive_id = await self.get_mailbox_id("archive")
+            await self.move_emails(email_ids, archive_id)
+            return
+
+        mailboxes = await self.get_mailboxes()
+        archive_id = next(
+            (mb["id"] for mb in mailboxes if mb.get("role") == "archive"),
+            None,
+        )
+        if archive_id is None:
+            raise ValueError("No mailbox with role 'archive'")
+        label_ids = [self._resolve_mailbox(n, mailboxes) for n in label_names]
+        keep_ids = {archive_id, *label_ids}
+
+        responses = await self._call([
+            [
+                "Email/get",
+                {
+                    "accountId": self.session.account_id,
+                    "ids": email_ids,
+                    "properties": ["mailboxIds"],
+                },
+                "0",
+            ],
+        ])
+
+        update = {}
+        for email in responses[0][1].get("list", []):
+            patch: dict[str, Any] = {f"mailboxIds/{kid}": True for kid in keep_ids}
+            for old_mb in email.get("mailboxIds", {}):
+                if old_mb not in keep_ids:
+                    patch[f"mailboxIds/{old_mb}"] = None
+            update[email["id"]] = patch
+
+        await self._call([
+            [
+                "Email/set",
+                {"accountId": self.session.account_id, "update": update},
+                "0",
+            ],
+        ])
 
     async def trash(self, email_ids: list[str]) -> None:
         """Trash emails (batch)."""

@@ -3,6 +3,43 @@
 All notable changes to Courier are documented here. Format loosely based on
 [Keep a Changelog](https://keepachangelog.com/); versioning follows SemVer.
 
+## [0.5.5] — 2026-04-29
+
+Atomic archive + label. Closes #35 (silent label loss on archive).
+
+### Added
+
+- **`email_archive(email_ids, labels=...)`** — both the library `Client`
+  and the MCP `email_archive` tool now accept an optional `labels`
+  argument. When set, the archive and the label memberships are applied
+  in a single `Email/set` patch, so the label survives the archive's
+  otherwise-destructive move semantics. Backward compatible — without
+  `labels`, behavior is unchanged.
+
+  Library:
+  ```python
+  client.email_archive(email_ids, labels=["auto-filed"])
+  ```
+
+  MCP:
+  ```jsonc
+  {"name": "email_archive",
+   "arguments": {"email_ids": [...], "labels": ["auto-filed"]}}
+  ```
+
+### Why this exists
+
+A "label, then archive" sequence was silently losing the label.
+`email_archive` calls `JMAPClient.move_emails`, which patches every
+non-target `mailboxIds/<old>: null` — so any user-label mailbox added
+just before archive was being nulled out by the archive step.
+Surfaced by `Documents/email-triage` where archived messages were
+expected to carry the `auto-filed` label and never did.
+
+The atomic `labels=` parameter is the fix; existing callers can
+also work around the bug by reversing the order (archive first, then
+`email_label`, since `email_label` is non-destructive).
+
 ## [0.5.4] — 2026-04-28
 
 Library mode — Courier now ships a synchronous Python API alongside the

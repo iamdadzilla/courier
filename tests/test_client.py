@@ -359,7 +359,19 @@ class TestEmailMutations:
             fake = _make_fake_jmap()
             c._jmap = fake
             c.email_archive(["m1", "m2"])
-            fake.archive.assert_awaited_once_with(["m1", "m2"])
+            fake.archive.assert_awaited_once_with(["m1", "m2"], label_names=None)
+        finally:
+            c.close()
+
+    def test_email_archive_with_labels_passes_through(self, config_file):
+        c = Client(config_path=config_file)
+        try:
+            fake = _make_fake_jmap()
+            c._jmap = fake
+            c.email_archive(["m1"], labels=["auto-filed"])
+            fake.archive.assert_awaited_once_with(
+                ["m1"], label_names=["auto-filed"]
+            )
         finally:
             c.close()
 
