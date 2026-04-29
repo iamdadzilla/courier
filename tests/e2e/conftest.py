@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import pathlib
 import uuid
 import warnings
 
@@ -27,12 +28,22 @@ LIVE = os.environ.get("COURIER_LIVE_TESTS") == "1"
 SANDBOX_MAILBOX_NAME = "Courier/Tests"
 SANDBOX_CALENDAR_NAME = "Courier Tests"
 
+# Pytest invokes ``pytest_collection_modifyitems`` from a subdirectory's
+# conftest with the *full* session item list — not just items collected
+# under that subdirectory. So we must scope by path ourselves; otherwise
+# a bare ``pytest`` from the project root marks every test as skipped.
+_E2E_DIR = pathlib.Path(__file__).parent
+
 
 def pytest_collection_modifyitems(config, items):
     if LIVE:
         return
     skip_live = pytest.mark.skip(reason="Set COURIER_LIVE_TESTS=1 to run")
     for item in items:
+        try:
+            pathlib.Path(str(item.fspath)).relative_to(_E2E_DIR)
+        except ValueError:
+            continue  # not in tests/e2e — leave alone
         item.add_marker(skip_live)
 
 
