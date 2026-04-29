@@ -23,7 +23,49 @@ from .triage import classify_batch
 
 # ── Server setup ─────────────────────────────────────────────────────
 
-app = Server("courier")
+app = Server(
+    "courier",
+    instructions=(
+        "Courier is an AI-native email & calendar client over JMAP and CalDAV. "
+        "Triage-first: prefer minimal-payload reads and reach for full bodies "
+        "only when needed.\n"
+        "\n"
+        "Email — recurring checks:\n"
+        "  • email_new (watermark-based) is the default for 'what's new since "
+        "last check' — payload is tiny and idempotent across runs.\n"
+        "  • email_inbox is a triage surface: 200-char snippets, not full bodies. "
+        "Default limit is 100. Check `_meta.saturated` to detect truncation.\n"
+        "  • email_read(email_id) for any specific message that needs the full "
+        "body. email_thread_digest(thread_id) for token-budgeted thread reads.\n"
+        "\n"
+        "Email — sent-mail and search:\n"
+        "  • email_sent_since(after) is the cross-reference primitive for "
+        "'what have I sent recently' — do NOT use email_search(from=me).\n"
+        "  • email_search is general-purpose; prefer the dedicated tools above "
+        "when they fit.\n"
+        "\n"
+        "Email — write:\n"
+        "  • email_reply, email_forward, email_send, email_draft all accept "
+        "content_type='text/html' for HTML bodies (multipart/alternative with "
+        "auto plain-text fallback).\n"
+        "  • email_archive / email_trash / email_mark_read / email_move / "
+        "email_label are batch-friendly.\n"
+        "\n"
+        "Calendar:\n"
+        "  • Read: calendar_today / calendar_week / calendar_events.\n"
+        "  • Write: calendar_create / calendar_update / calendar_move / "
+        "calendar_delete.\n"
+        "  • RSVP: calendar_rsvp updates PARTSTAT and (default) sends an iTIP "
+        "REPLY to the organizer so their calendar reflects your response. "
+        "Pass notify_organizer=false to skip the email.\n"
+        "  • Availability: calendar_free (single account) and calendar_free_both "
+        "(intersect across primary + delegate accounts) — both respect "
+        "working-hours/days constraints.\n"
+        "\n"
+        "Errors are loud: tools raise on failure with messages that tell you "
+        "what's configured and what to do. Do not assume silent fallbacks."
+    ),
+)
 _config: CourierConfig | None = None
 _jmap: JMAPClient | None = None
 _caldav: CalDAVClient | None = None
@@ -213,6 +255,22 @@ def _ensure_list(value: Any) -> list:
     return list(value)
 
 
+def _inbox_meta(emails: list, limit: int) -> dict[str, Any]:
+    """Build the `_meta` envelope for `email_inbox` responses.
+
+    `emails` is the raw list returned by JMAP, newest-first. The list
+    has already been limit-capped by the JMAP query, so saturation is
+    a length check; the oldest returned item is the truncation
+    boundary callers should use to page back further.
+    """
+    return {
+        "returned": len(emails),
+        "limit": limit,
+        "saturated": len(emails) >= limit,
+        "oldest_date": emails[-1].date if emails else None,
+    }
+
+
 # ── Tool definitions ─────────────────────────────────────────────────
 
 TOOLS = [
@@ -221,7 +279,11 @@ TOOLS = [
         name="email_inbox",
         description=(
             "Get inbox emails, triaged by priority. Returns emails grouped as: "
-            "urgent, needs_reply, actionable, fyi, bulk. "
+            "urgent, needs_reply, actionable, fyi, bulk, plus a `_meta` block "
+            "with {returned, limit, saturated, oldest_date}. Check "
+            "`_meta.saturated` to detect when the inbox has more emails than "
+            "the limit returned — call again with a higher limit or switch to "
+            "email_search by date range to recover the tail. "
             "Default `body_mode=\"snippet\"` returns a 200-char body snippet per "
             "email — triage-surface only. For full body use `email_read(email_id)`. "
             "Use `body_mode=\"none\"` to skip bodies entirely (smallest payload) "
@@ -230,7 +292,7 @@ TOOLS = [
         inputSchema={
             "type": "object",
             "properties": {
-                "limit": {"type": "integer", "description": "Max emails to fetch", "default": 50},
+                "limit": {"type": "integer", "description": "Max emails to fetch", "default": 100},
                 "unread_only": {"type": "boolean", "description": "Only unread emails", "default": False},
                 "body_mode": {
                     "type": "string",
@@ -600,7 +662,8 @@ TOOLS = [
             "Update fields on an existing event. Supported fields: summary, "
             "start, end, location, description, attendees, show_as. "
             "Omitted fields are left unchanged. For recurring events, updates "
-            "the master VEVENT only — per-occurrence editing is v0.5.2 scope."
+            "the master VEVENT only — per-occurrence editing (RECURRENCE-ID "
+            "overrides) is planned for v0.6."
         ),
         inputSchema={
             "type": "object",
@@ -810,14 +873,13 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
         if name == "email_inbox":
             jmap = await _get_jmap()
             state = _get_state()
-            limit = arguments.get("limit", 50)
+            limit = arguments.get("limit", 100)
             emails = await jmap.list_emails(limit=limit)
+            raw_emails = emails  # capture before unread_only filter for _meta
 
             if arguments.get("unread_only"):
                 emails = [e for e in emails if e.is_unread]
 
-            # v0.5.1: body_mode controls payload size.
-            # "snippet" (default) → 200-char body excerpt; "none" → body omitted.
             body_mode = arguments.get("body_mode", "snippet")
             if body_mode == "none":
                 summary_kwargs = {"include_body": False}
@@ -829,13 +891,14 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
                 )
 
             buckets = classify_batch(emails, state, jmap.session.account_id)
-            result = {}
+            result: dict[str, Any] = {}
             for classification, items in buckets.items():
                 if items:
                     result[classification] = [
                         {**e.summary(**summary_kwargs), "triage_reason": t.reason}
                         for e, t in items
                     ]
+            result["_meta"] = _inbox_meta(raw_emails, limit=limit)
             return _text(result)
 
         elif name == "email_new":

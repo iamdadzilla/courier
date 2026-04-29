@@ -48,19 +48,20 @@ releases:
         issue: 12
 
   v0.5.3:
-    target: TBD
-    theme: Recurrence + client-LLM guidance + saturation signal
+    target: 2026-04-28
+    theme: Client-LLM guidance + saturation signal + release automation
     features:
-      - area: calendar
-        label: Per-occurrence recurrence editing (RECURRENCE-ID overrides)
       - area: infra
         label: MCP Server(instructions=...) + per-tool description audit
-        notes: Move design principles (triage-first, email_read for deep-read, etc.) into the MCP manifest so fresh clients pick them up without config.
+        notes: Move design principles (triage-first, email_read for deep-read, sent-since for cross-ref, etc.) into the MCP manifest so fresh clients pick them up without config. Audit each tool description against the v0.5.2/0.5.2.1 surface.
         issue: 28
       - area: email
-        label: email_inbox saturation signal (`_meta.saturated`) + default limit bump
-        notes: Surface "more available" when inbox > limit so sweeps don't silently clip the tail.
+        label: email_inbox saturation signal + default limit 50→100
+        notes: Add `_meta` block ({returned, limit, saturated, oldest_date}) to email_inbox response. Raise default limit 50→100. Backward-compatible — callers ignoring _meta see unchanged shape (just an extra top-level key).
         issue: 31
+      - area: infra
+        label: PyPI release workflow on tag push
+        notes: New .github/workflows/publish.yml. Builds sdist+wheel and publishes to PyPI via Trusted Publishing (OIDC, no token in repo) when a `v*` tag is pushed. One-time PyPI-side configuration of the trusted publisher required outside this plan.
 
   v0.5.4:
     target: TBD
@@ -74,6 +75,9 @@ releases:
     target: 2026-05-15
     theme: Reliability / CI
     features:
+      - area: calendar
+        label: Per-occurrence recurrence editing (RECURRENCE-ID overrides)
+        notes: Deferred from v0.5.3 — needs its own design doc. Touches CalDAV PUT of master VCALENDAR with override VEVENTs (RECURRENCE-ID), EXDATE for delete-one, and interaction with iTIP REPLY for occurrence-specific RSVPs.
       - area: infra
         label: Fake JMAP harness + replay mode
       - area: infra
