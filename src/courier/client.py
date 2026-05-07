@@ -68,6 +68,11 @@ class Email:
     has_ics: bool = False
     classification: str = "unknown"
     confidence: float = 0.0
+    # Recipients — added 2026-05-05 so triage callers can implement
+    # watch-list checks against from + to + cc, not just from. Default
+    # empty lists to keep older callers backward-compatible.
+    to: list[str] = field(default_factory=list)
+    cc: list[str] = field(default_factory=list)
 
 
 def _to_client_email(
@@ -94,6 +99,8 @@ def _to_client_email(
         has_ics=email.has_calendar_invite,
         classification="unknown",
         confidence=0.0,
+        to=list(email.to),
+        cc=list(email.cc),
     )
 
 
