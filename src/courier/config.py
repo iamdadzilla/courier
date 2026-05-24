@@ -23,6 +23,12 @@ def get_config_dir(override: str | Path | None = None) -> Path:
     return Path.home() / ".config" / "courier"
 
 
+# Import-time snapshots — preserved for backward compatibility with code that
+# imports these constants. They reflect ``COURIER_CONFIG_DIR`` as it existed
+# when ``config.py`` was first imported. For freshly-resolved values (after a
+# late env-var set, the ``--config-dir`` CLI trampoline, or a programmatic
+# override), call ``get_config_dir()`` directly — ``CourierConfig.load()`` and
+# ``.save()`` both do so internally.
 DEFAULT_CONFIG_DIR: Path = get_config_dir()
 DEFAULT_DB_PATH: Path = DEFAULT_CONFIG_DIR / "courier.db"
 
@@ -58,7 +64,7 @@ class CourierConfig:
     """Top-level Courier configuration."""
 
     accounts: dict[str, AccountConfig] = field(default_factory=dict)
-    db_path: Path = DEFAULT_DB_PATH
+    db_path: Path = field(default_factory=lambda: get_config_dir() / "courier.db")
     default_account: str = ""
     # v0.4.1: read-only delegate calendar accounts (for cross-account free/busy).
     # Each delegate typically only has app_password + username populated (calendar-only).
@@ -66,8 +72,13 @@ class CourierConfig:
 
     @classmethod
     def load(cls, path: Path | None = None) -> CourierConfig:
-        """Load config from JSON file."""
-        path = path or (DEFAULT_CONFIG_DIR / "config.json")
+        """Load config from JSON file.
+
+        Default path is resolved via ``get_config_dir()`` at call time, so a
+        late-set ``COURIER_CONFIG_DIR`` env var (or the ``--config-dir`` CLI
+        flag, which trampolines through the env var) takes effect.
+        """
+        path = path or (get_config_dir() / "config.json")
         if not path.exists():
             return cls()
         data = json.loads(path.read_text())
@@ -80,14 +91,18 @@ class CourierConfig:
         ]
         return cls(
             accounts=accounts,
-            db_path=Path(data.get("db_path", DEFAULT_DB_PATH)),
+            db_path=Path(data.get("db_path", get_config_dir() / "courier.db")),
             default_account=data.get("default_account", ""),
             delegate_accounts=delegates,
         )
 
     def save(self, path: Path | None = None) -> None:
-        """Save config to JSON file."""
-        path = path or (DEFAULT_CONFIG_DIR / "config.json")
+        """Save config to JSON file.
+
+        Default path is resolved via ``get_config_dir()`` at call time — see
+        ``load()`` for the precedence chain.
+        """
+        path = path or (get_config_dir() / "config.json")
         path.parent.mkdir(parents=True, exist_ok=True)
         data = {
             "accounts": {

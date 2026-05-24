@@ -5,7 +5,6 @@ from __future__ import annotations
 from argparse import Namespace
 
 from courier import cli
-from courier import config as config_module
 from courier.config import AccountConfig, CourierConfig
 
 
@@ -13,7 +12,7 @@ class TestAddDelegate:
     """`courier add-delegate` appends a read-only calendar account to config."""
 
     async def test_appends_delegate_to_existing_config(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(config_module, "DEFAULT_CONFIG_DIR", tmp_path)
+        monkeypatch.setenv("COURIER_CONFIG_DIR", str(tmp_path))
 
         # Seed a primary account so load() has something non-empty.
         existing = CourierConfig(
@@ -48,7 +47,7 @@ class TestAddDelegate:
         assert loaded.default_account == "fastmail"
 
     async def test_appends_without_overwriting_existing_delegate(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(config_module, "DEFAULT_CONFIG_DIR", tmp_path)
+        monkeypatch.setenv("COURIER_CONFIG_DIR", str(tmp_path))
 
         existing = CourierConfig(
             accounts={

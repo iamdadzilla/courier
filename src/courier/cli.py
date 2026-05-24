@@ -22,11 +22,12 @@ import argparse
 import asyncio
 import getpass
 import json
+import os
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from .config import DEFAULT_CONFIG_DIR, AccountConfig, CourierConfig
+from .config import AccountConfig, CourierConfig, get_config_dir
 from .jmap import JMAPClient
 from .state import StateStore
 from .triage import classify_batch
@@ -96,7 +97,7 @@ async def cmd_setup(args):
         default_account="fastmail",
     )
     config.save()
-    print(f"\nConfig saved to {DEFAULT_CONFIG_DIR / 'config.json'}")
+    print(f"\nConfig saved to {get_config_dir() / 'config.json'}")
     print("Ready. Try: courier inbox")
 
 
@@ -134,7 +135,7 @@ async def cmd_add_delegate(args):
     config.delegate_accounts.append(delegate)
     config.save()
 
-    print(f"\nDelegate '{account_id}' saved to {DEFAULT_CONFIG_DIR / 'config.json'}")
+    print(f"\nDelegate '{account_id}' saved to {get_config_dir() / 'config.json'}")
     print(f"Now {len(config.delegate_accounts)} delegate account(s) configured.")
 
 
@@ -1005,6 +1006,15 @@ def main():
     sub.add_parser("status", help="Connection status")
 
     args = parser.parse_args()
+
+    # Trampoline ``--config-dir`` through ``COURIER_CONFIG_DIR`` so every
+    # subcommand's ``CourierConfig.load()`` picks it up via ``get_config_dir()``
+    # — no need to thread the path through 30 subcommand functions.
+    if args.config_dir:
+        os.environ["COURIER_CONFIG_DIR"] = str(
+            Path(args.config_dir).expanduser().resolve()
+        )
+
     if not args.command:
         parser.print_help()
         return

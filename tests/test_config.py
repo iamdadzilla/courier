@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from courier.config import AccountConfig, CourierConfig
+from courier.config import AccountConfig, CourierConfig, get_config_dir
 
 
 @pytest.fixture
@@ -200,3 +200,81 @@ class TestDelegateAccounts:
         cfg.save(tmp_config)
         loaded = CourierConfig.load(tmp_config)
         assert [d.account_id for d in loaded.delegate_accounts] == ["richard", "linda"]
+
+
+class TestGetConfigDir:
+    """``get_config_dir()`` precedence: explicit override > env var > default."""
+
+    def test_default_returns_home_config_courier(self, monkeypatch):
+        monkeypatch.delenv("COURIER_CONFIG_DIR", raising=False)
+        assert get_config_dir() == Path.home() / ".config" / "courier"
+
+    def test_env_var_overrides_default(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("COURIER_CONFIG_DIR", str(tmp_path))
+        assert get_config_dir() == tmp_path.resolve()
+
+    def test_explicit_override_wins_over_env(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("COURIER_CONFIG_DIR", "/should/not/be/used")
+        assert get_config_dir(tmp_path) == tmp_path.resolve()
+
+    def test_expanduser_applied(self, monkeypatch):
+        monkeypatch.setenv("COURIER_CONFIG_DIR", "~/custom-courier")
+        assert get_config_dir() == (Path.home() / "custom-courier").resolve()
+
+
+class TestLazyResolution:
+    """``load()`` / ``save()`` must resolve the config dir at call time, not
+    at module-import time — otherwise late-set env vars (tests, the CLI
+    trampoline, programmatic overrides) are silently ignored."""
+
+    def test_load_picks_up_env_var_set_after_import(self, monkeypatch, tmp_path):
+        """Regression: ``CourierConfig.load()`` once defaulted to the
+        import-time ``DEFAULT_CONFIG_DIR`` snapshot. After the lazy fix it
+        re-reads ``get_config_dir()`` each call."""
+        # Seed a config at the env-pointed dir.
+        cfg = CourierConfig(
+            accounts={
+                "fastmail": AccountConfig(
+                    account_id="fastmail",
+                    provider="fastmail",
+                    api_token="late-bound-tok",
+                ),
+            },
+            default_account="fastmail",
+        )
+        cfg.save(tmp_path / "config.json")
+
+        # Env var set *after* module import — old behaviour ignored this.
+        monkeypatch.setenv("COURIER_CONFIG_DIR", str(tmp_path))
+
+        loaded = CourierConfig.load()  # no explicit path → uses env
+        assert loaded.accounts["fastmail"].api_token == "late-bound-tok"
+
+    def test_save_picks_up_env_var_set_after_import(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("COURIER_CONFIG_DIR", str(tmp_path))
+        cfg = CourierConfig(
+            accounts={
+                "fastmail": AccountConfig(
+                    account_id="fastmail", provider="fastmail", api_token="t",
+                ),
+            },
+        )
+        cfg.save()  # no explicit path
+        assert (tmp_path / "config.json").exists()
+
+    def test_explicit_path_still_wins_over_env(self, monkeypatch, tmp_path):
+        """Programmatic users passing ``path=`` should not be subject to
+        env-var surprises."""
+        other = tmp_path / "other"
+        other.mkdir()
+        monkeypatch.setenv("COURIER_CONFIG_DIR", str(tmp_path))
+        cfg = CourierConfig(
+            accounts={
+                "fastmail": AccountConfig(
+                    account_id="fastmail", provider="fastmail", api_token="t",
+                ),
+            },
+        )
+        cfg.save(other / "config.json")
+        assert (other / "config.json").exists()
+        assert not (tmp_path / "config.json").exists()
