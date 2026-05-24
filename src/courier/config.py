@@ -3,11 +3,28 @@
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-DEFAULT_CONFIG_DIR = Path.home() / ".config" / "courier"
-DEFAULT_DB_PATH = DEFAULT_CONFIG_DIR / "courier.db"
+
+def get_config_dir(override: str | Path | None = None) -> Path:
+    """Return the Courier config directory.
+
+    Precedence (highest first):
+    1. Explicit override (from CLI --config-dir)
+    2. COURIER_CONFIG_DIR environment variable
+    3. Default: ~/.config/courier
+    """
+    if override:
+        return Path(override).expanduser().resolve()
+    if env := os.environ.get("COURIER_CONFIG_DIR"):
+        return Path(env).expanduser().resolve()
+    return Path.home() / ".config" / "courier"
+
+
+DEFAULT_CONFIG_DIR: Path = get_config_dir()
+DEFAULT_DB_PATH: Path = DEFAULT_CONFIG_DIR / "courier.db"
 
 
 @dataclass

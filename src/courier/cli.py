@@ -807,6 +807,12 @@ def main():
         prog="courier",
         description="Courier — AI-native email & calendar client",
     )
+    parser.add_argument(
+        "--config-dir",
+        type=Path,
+        default=None,
+        help="Override configuration directory (enables isolated personal vs business setups)",
+    )
     sub = parser.add_subparsers(dest="command")
 
     # setup
