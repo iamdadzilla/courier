@@ -9,7 +9,6 @@ import pytest
 from courier.jmap import Email, JMAPClient
 from courier.server import TOOLS
 
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
