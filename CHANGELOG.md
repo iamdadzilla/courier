@@ -3,6 +3,33 @@
 All notable changes to Courier are documented here. Format loosely based on
 [Keep a Changelog](https://keepachangelog.com/); versioning follows SemVer.
 
+## [Unreleased]
+
+`email_search` mailbox filter. Closes #38.
+
+### Added
+
+- **`email_search(mailbox=...)`** — new optional parameter that restricts
+  search to a specific folder. Accepts a mailbox ID, leaf name
+  (e.g. `"auto-filed"`), or path (e.g. `"Inbox/auto-filed"`). Resolution
+  delegates to `_resolve_mailbox` — the same logic used by `email_move`.
+
+  ```jsonc
+  {"name": "email_search",
+   "arguments": {"mailbox": "auto-filed", "limit": 50}}
+  ```
+
+  Use `email_mailboxes` to discover available IDs and paths. Without
+  `mailbox`, behavior is unchanged — search spans all folders.
+
+### Why this exists
+
+The Joan/Don gap: when Jim asked "deal with the 32 items in auto-filed,"
+Courier had no way to enumerate a specific folder. `email_search` returned
+results from everywhere, making folder-targeted triage impossible and forcing
+Claude to bounce the question back to Jim. Now a single call scopes the
+search and the bulk-archive loop can follow.
+
 ## [0.5.5] — 2026-04-29
 
 Atomic archive + label. Closes #35 (silent label loss on archive).

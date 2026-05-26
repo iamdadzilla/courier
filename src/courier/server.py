@@ -327,6 +327,14 @@ TOOLS = [
                 "subject": {"type": "string", "description": "Filter by subject"},
                 "after": {"type": "string", "description": "After date (ISO 8601)"},
                 "before": {"type": "string", "description": "Before date (ISO 8601)"},
+                "mailbox": {
+                    "type": "string",
+                    "description": (
+                        "Restrict search to a specific mailbox. Accepts a mailbox ID, "
+                        "leaf name (e.g. 'auto-filed'), or path (e.g. 'Inbox/auto-filed'). "
+                        "Use email_mailboxes to discover IDs and paths."
+                    ),
+                },
                 "limit": {"type": "integer", "default": 50},
             },
         },
@@ -951,6 +959,11 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
 
         elif name == "email_search":
             jmap = await _get_jmap()
+            mailbox_arg = arguments.get("mailbox")
+            mailbox_id: str | None = None
+            if mailbox_arg:
+                mailboxes = await jmap.get_mailboxes()
+                mailbox_id = jmap._resolve_mailbox(mailbox_arg, mailboxes)
             emails = await jmap.search_emails(
                 query=arguments.get("query"),
                 from_addr=arguments.get("from"),
@@ -958,6 +971,7 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
                 after=arguments.get("after"),
                 before=arguments.get("before"),
                 limit=arguments.get("limit", 50),
+                mailbox_id=mailbox_id,
             )
             return _text([e.summary() for e in emails])
 
