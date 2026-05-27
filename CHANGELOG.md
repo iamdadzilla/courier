@@ -5,7 +5,8 @@ All notable changes to Courier are documented here. Format loosely based on
 
 ## [Unreleased]
 
-`email_search` mailbox filter. Closes #38.
+Joan/Don gap closures: `email_search` mailbox filter (closes #38),
+`email_drafts()` primitive (closes #39).
 
 ### Added
 
@@ -22,13 +23,47 @@ All notable changes to Courier are documented here. Format loosely based on
   Use `email_mailboxes` to discover available IDs and paths. Without
   `mailbox`, behavior is unchanged — search spans all folders.
 
+- **`email_drafts(limit, body_mode)`** — new tool that returns exactly the
+  items currently in the Drafts role mailbox. Resolves by JMAP `role`
+  (not by hardcoded ID), so it works across Fastmail accounts and follows
+  the mailbox if its ID changes. Empty drafts returns `[]`, not an error.
+
+  ```jsonc
+  {"name": "email_drafts",
+   "arguments": {"limit": 50, "body_mode": "snippet"}}
+  ```
+
+  Each returned `Draft` extends `Email` with three fields:
+  - `created_at` — JMAP `receivedAt`; for locally-composed drafts this
+    is the first-saved time. Use `now - created_at` to flag stale drafts.
+  - `last_modified_at` — currently equals `created_at`; JMAP does not
+    surface a per-Email modification timestamp. When/if Fastmail exposes
+    this, the field will be populated independently.
+  - `has_been_sent` — always `false`. Explicit so downstream tooling
+    doesn't need to re-check mailbox membership.
+
+  Library-mode `JMAPClient.list_drafts(limit)` is the same primitive.
+
 ### Why this exists
 
-The Joan/Don gap: when Jim asked "deal with the 32 items in auto-filed,"
-Courier had no way to enumerate a specific folder. `email_search` returned
-results from everywhere, making folder-targeted triage impossible and forcing
-Claude to bounce the question back to Jim. Now a single call scopes the
-search and the bulk-archive loop can follow.
+`email_search(mailbox=...)` — the Joan/Don gap: when Jim asked "deal with
+the 32 items in auto-filed," Courier had no way to enumerate a specific
+folder. `email_search` returned results from everywhere, making folder-
+targeted triage impossible and forcing Claude to bounce the question back
+to Jim. Now a single call scopes the search and the bulk-archive loop can
+follow.
+
+`email_drafts()` — a trust bug, not a feature gap. The 2026-05-14 morning
+sweep at 06:46 CT wrote `today.md` flagging two already-sent emails as
+"urgent pending drafts" (Stp2XDiMSjdV Guardian cadence reply sent the day
+before; Stp3DyhMA5vw Andrew Webb reply sent two days before). Both had
+left the building. The sweep had no source-of-truth primitive for
+"what's in Drafts right now?" — only cached heuristics that inferred
+draft-ness from message state. This is exactly the failure mode that
+erodes the Joan/Don pattern: one false-positive "send this now" in the
+briefing costs more than ten correct ones. `email_drafts()` provides the
+authoritative answer so sweeps can say "0 drafts pending" with certainty,
+and `created_at` enables stale-draft alerting on top.
 
 ## [0.5.5] — 2026-04-29
 
