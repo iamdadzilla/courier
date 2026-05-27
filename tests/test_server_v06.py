@@ -1,5 +1,6 @@
-"""v0.6 regression suite — email_search mailbox filter (closes #38) and
-the email_drafts() primitive (closes #39)."""
+"""v0.6 regression suite — email_search mailbox filter (closes #38),
+email_drafts() primitive (closes #39), and contact_lookup/contact_search
+(closes #40 Phase 1)."""
 
 from __future__ import annotations
 
@@ -8,7 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from courier.jmap import Draft, Email, JMAPClient
+from courier.jmap import Contact, Draft, Email, JMAPClient
 from courier.server import TOOLS
 
 # ---------------------------------------------------------------------------
@@ -326,3 +327,145 @@ async def test_list_drafts_wraps_emails_as_drafts():
     assert isinstance(drafts[0], Draft)
     assert drafts[0].created_at == "2026-05-20T14:00:00Z"
     assert drafts[0].has_been_sent is False
+
+# contact_lookup / contact_search — closes #40 Phase 1
+# ---------------------------------------------------------------------------
+
+
+def _fake_contact(id_: str = "card-001", name: str = "Joe Bloggs") -> Contact:
+    return Contact(
+        id=id_,
+        uid=f"uid-{id_}",
+        full_name=name,
+        given=name.split()[0] if " " in name else name,
+        surname=name.split()[-1] if " " in name else "",
+        emails=[{"address": "joe@bloggs.co", "label": "work"}],
+        organizations=["Bloggs Industries"],
+        titles=["VP of Sprockets"],
+        updated="2026-05-20T09:00:00Z",
+    )
+
+
+# ── Schema ──────────────────────────────────────────────────────────────────
+
+
+def test_contact_lookup_tool_registered():
+    assert "contact_lookup" in {t.name for t in TOOLS}
+
+
+def test_contact_lookup_schema_requires_address():
+    tool = next(t for t in TOOLS if t.name == "contact_lookup")
+    assert tool.inputSchema["required"] == ["address"]
+
+
+def test_contact_search_tool_registered():
+    assert "contact_search" in {t.name for t in TOOLS}
+
+
+def test_contact_search_schema_requires_query():
+    tool = next(t for t in TOOLS if t.name == "contact_search")
+    assert tool.inputSchema["required"] == ["query"]
+    # Limit is optional with default
+    props = tool.inputSchema["properties"]
+    assert props["limit"]["default"] == 20
+
+
+# ── contact_lookup handler ──────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_call_tool_contact_lookup_found():
+    from courier.server import call_tool
+
+    mock_jmap = MagicMock()
+    mock_jmap.lookup_contact = AsyncMock(return_value=_fake_contact())
+
+    async def fake_get_jmap():
+        return mock_jmap
+
+    with patch("courier.server._get_jmap", side_effect=fake_get_jmap):
+        result = await call_tool("contact_lookup", {"address": "joe@bloggs.co"})
+
+    mock_jmap.lookup_contact.assert_awaited_once_with("joe@bloggs.co")
+    payload = json.loads(result[0].text)
+    assert payload["found"] is True
+    assert payload["name"] == "Joe Bloggs"
+    assert payload["organization"] == "Bloggs Industries"
+    assert payload["title"] == "VP of Sprockets"
+
+
+@pytest.mark.asyncio
+async def test_call_tool_contact_lookup_not_found_returns_found_false():
+    """Unknown sender → explicit ``{"found": false, "address": "..."}``.
+    Joan/Don pattern: telling the agent "not in the Rolodex" beats silence."""
+    from courier.server import call_tool
+
+    mock_jmap = MagicMock()
+    mock_jmap.lookup_contact = AsyncMock(return_value=None)
+
+    async def fake_get_jmap():
+        return mock_jmap
+
+    with patch("courier.server._get_jmap", side_effect=fake_get_jmap):
+        result = await call_tool("contact_lookup", {"address": "stranger@example.com"})
+
+    payload = json.loads(result[0].text)
+    assert payload == {"found": False, "address": "stranger@example.com"}
+
+
+# ── contact_search handler ──────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_call_tool_contact_search_returns_list_of_summaries():
+    from courier.server import call_tool
+
+    mock_jmap = MagicMock()
+    mock_jmap.search_contacts = AsyncMock(return_value=[
+        _fake_contact("c1", "Joe Bloggs"),
+        _fake_contact("c2", "Jane Smith"),
+    ])
+
+    async def fake_get_jmap():
+        return mock_jmap
+
+    with patch("courier.server._get_jmap", side_effect=fake_get_jmap):
+        result = await call_tool("contact_search", {"query": "bloggs", "limit": 5})
+
+    mock_jmap.search_contacts.assert_awaited_once_with("bloggs", limit=5)
+    payload = json.loads(result[0].text)
+    assert len(payload) == 2
+    assert {c["name"] for c in payload} == {"Joe Bloggs", "Jane Smith"}
+
+
+@pytest.mark.asyncio
+async def test_call_tool_contact_search_empty():
+    from courier.server import call_tool
+
+    mock_jmap = MagicMock()
+    mock_jmap.search_contacts = AsyncMock(return_value=[])
+
+    async def fake_get_jmap():
+        return mock_jmap
+
+    with patch("courier.server._get_jmap", side_effect=fake_get_jmap):
+        result = await call_tool("contact_search", {"query": "nobody"})
+
+    assert json.loads(result[0].text) == []
+
+
+@pytest.mark.asyncio
+async def test_call_tool_contact_search_uses_default_limit():
+    """Schema says default 20 — the handler must use it when arg omitted."""
+    from courier.server import call_tool
+
+    mock_jmap = MagicMock()
+    mock_jmap.search_contacts = AsyncMock(return_value=[])
+
+    async def fake_get_jmap():
+        return mock_jmap
+
+    with patch("courier.server._get_jmap", side_effect=fake_get_jmap):
+        await call_tool("contact_search", {"query": "x"})
+
+    mock_jmap.search_contacts.assert_awaited_once_with("x", limit=20)

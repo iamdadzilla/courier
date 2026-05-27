@@ -904,6 +904,49 @@ TOOLS = [
             "required": ["email_id", "body"],
         },
     ),
+    # Contacts (Phase 1 — closes #40)
+    Tool(
+        name="contact_lookup",
+        description=(
+            "Look up a single contact by email address. Returns the contact "
+            "if the sender is in the Fastmail address book; returns null if "
+            "unknown — unknown senders are normal, this is not an error. "
+            "Use this to answer 'who is this person?' instead of just reading "
+            "back the email address. Phase 1 (Courier-side); vault cross-"
+            "reference against Knowledge/People/ is a separate concern."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "address": {
+                    "type": "string",
+                    "description": "Email address to look up (e.g. 'sender@example.com').",
+                },
+            },
+            "required": ["address"],
+        },
+    ),
+    Tool(
+        name="contact_search",
+        description=(
+            "Free-text search across the Fastmail address book. Matches "
+            "across name, emails, phones, organizations, and addresses. "
+            "Returns up to `limit` contacts (default 20). Empty result "
+            "returns []. Use this for fuzzy 'find the person named X at "
+            "company Y' lookups when you don't have a specific email."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "Free-text query — name, company, partial email, etc.",
+                },
+                "limit": {"type": "integer", "description": "Max contacts to return", "default": 20},
+            },
+            "required": ["query"],
+        },
+    ),
     # Meta
     Tool(
         name="courier_status",
@@ -1288,6 +1331,22 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
                 cc=arguments.get("cc"),
                 content_type=arguments.get("content_type", "text/plain"),
             ))
+
+        # ── Contacts (Phase 1 — closes #40) ──────────────────────
+        elif name == "contact_lookup":
+            jmap = await _get_jmap()
+            address = arguments["address"]
+            contact = await jmap.lookup_contact(address)
+            if contact is None:
+                return _text({"found": False, "address": address})
+            return _text({"found": True, **contact.summary_dict()})
+
+        elif name == "contact_search":
+            jmap = await _get_jmap()
+            query = arguments["query"]
+            limit = arguments.get("limit", 20)
+            contacts = await jmap.search_contacts(query, limit=limit)
+            return _text([c.summary_dict() for c in contacts])
 
         # ── Meta tools ───────────────────────────────────────────
         elif name == "courier_status":

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from unittest.mock import AsyncMock, MagicMock
+
 import pytest
 
-from courier.jmap import Attachment, Draft, Email, JMAPClient
+from courier.jmap import Attachment, Contact, Draft, Email, JMAPClient, JMAPSession
 from tests.conftest import make_email
 
 
@@ -496,3 +498,359 @@ class TestDraftDataclass:
         # Draft-specific fields still present
         assert "created_at" in s
         assert "has_been_sent" in s
+
+
+# ── Contact (closes #40, Phase 1) ───────────────────────────────────────────
+
+
+# A representative JMAP ContactCard response shaped per RFC 9610 + RFC 9553.
+# Indexed objects (not arrays) for emails/phones/etc. — the RFC 9553 quirk
+# our parser must handle.
+_RFC9553_CARD = {
+    "id": "card-001",
+    "uid": "joe-bloggs-uid",
+    "addressBookIds": {"ab-default": True},
+    "kind": "individual",
+    "created": "2026-01-15T10:00:00Z",
+    "updated": "2026-05-20T09:00:00Z",
+    "name": {
+        "components": [
+            {"kind": "given", "value": "Joe"},
+            {"kind": "surname", "value": "Bloggs"},
+        ],
+        "isOrdered": True,
+    },
+    "emails": {
+        "0": {"contexts": {"work": True}, "address": "joe@bloggs.co"},
+        "1": {"contexts": {"private": True}, "address": "joe.bloggs@home.example"},
+    },
+    "phones": {
+        "0": {"contexts": {"work": True}, "number": "+1-555-0100"},
+    },
+    "organizations": {
+        "0": {"name": "Bloggs Industries"},
+    },
+    "titles": {
+        "0": {"name": "VP of Sprockets"},
+    },
+    "addresses": {
+        "0": {"full": "123 Main St, Springfield, IL 62701, USA"},
+    },
+    "onlineServices": {
+        "0": {"service": "linkedin", "uri": "https://linkedin.com/in/joebloggs"},
+    },
+    "notes": {
+        "0": {"note": "Met at the 2026 conference."},
+    },
+}
+
+
+class TestContactFromJmap:
+    """Parser must be tolerant — JSContact (RFC 9553) is mostly optional fields."""
+
+    def test_parses_full_card(self):
+        c = Contact.from_jmap(_RFC9553_CARD)
+        assert c.id == "card-001"
+        assert c.uid == "joe-bloggs-uid"
+        assert c.full_name == "Joe Bloggs"
+        assert c.given == "Joe"
+        assert c.surname == "Bloggs"
+        assert c.kind == "individual"
+        assert c.created == "2026-01-15T10:00:00Z"
+        assert c.updated == "2026-05-20T09:00:00Z"
+
+    def test_emails_extracted_with_context_labels(self):
+        c = Contact.from_jmap(_RFC9553_CARD)
+        addrs = {e["address"] for e in c.emails}
+        assert addrs == {"joe@bloggs.co", "joe.bloggs@home.example"}
+        # Context becomes the label when no explicit label set
+        labels = {e["address"]: e["label"] for e in c.emails}
+        assert labels["joe@bloggs.co"] == "work"
+        assert labels["joe.bloggs@home.example"] == "private"
+
+    def test_phones_extracted_with_context_labels(self):
+        c = Contact.from_jmap(_RFC9553_CARD)
+        assert c.phones == [{"number": "+1-555-0100", "label": "work"}]
+
+    def test_organizations_flattened_to_names(self):
+        c = Contact.from_jmap(_RFC9553_CARD)
+        assert c.organizations == ["Bloggs Industries"]
+
+    def test_titles_extracted(self):
+        c = Contact.from_jmap(_RFC9553_CARD)
+        assert c.titles == ["VP of Sprockets"]
+
+    def test_addresses_use_full_when_present(self):
+        c = Contact.from_jmap(_RFC9553_CARD)
+        assert c.addresses == ["123 Main St, Springfield, IL 62701, USA"]
+
+    def test_online_services_preserved(self):
+        c = Contact.from_jmap(_RFC9553_CARD)
+        assert c.online_services == [
+            {"service": "linkedin", "uri": "https://linkedin.com/in/joebloggs"}
+        ]
+
+    def test_notes_concatenated(self):
+        c = Contact.from_jmap(_RFC9553_CARD)
+        assert c.notes == "Met at the 2026 conference."
+
+    # ── Tolerance tests — partial cards must not crash ───────────────────
+
+    def test_minimal_card_only_id(self):
+        c = Contact.from_jmap({"id": "x"})
+        assert c.id == "x"
+        assert c.full_name == ""
+        assert c.emails == []
+        assert c.phones == []
+        assert c.organizations == []
+
+    def test_handles_missing_optional_subfields(self):
+        """An email entry with no `address` is skipped, not raised."""
+        c = Contact.from_jmap({
+            "id": "y",
+            "emails": {"0": {"contexts": {"work": True}}},  # no address
+        })
+        assert c.emails == []
+
+    def test_address_with_components_fallback(self):
+        """When no `full`, compose from components."""
+        c = Contact.from_jmap({
+            "id": "z",
+            "addresses": {
+                "0": {"components": [
+                    {"kind": "street", "value": "123 Main"},
+                    {"kind": "locality", "value": "Springfield"},
+                ]},
+            },
+        })
+        assert c.addresses == ["123 Main, Springfield"]
+
+    def test_full_name_uses_explicit_full_field_when_provided(self):
+        """JSContact name.full overrides component composition."""
+        c = Contact.from_jmap({
+            "id": "n",
+            "name": {
+                "full": "Dr. Joe Q. Bloggs Jr.",
+                "components": [{"kind": "given", "value": "Joe"}],
+            },
+        })
+        assert c.full_name == "Dr. Joe Q. Bloggs Jr."
+
+
+class TestContactSummaryDict:
+    """summary_dict() drops empty fields — context-window-efficient."""
+
+    def test_drops_empty_fields(self):
+        c = Contact(id="x", full_name="Joe")
+        s = c.summary_dict()
+        assert "emails" not in s
+        assert "phones" not in s
+        assert "organization" not in s
+        assert s == {"id": "x", "name": "Joe"}
+
+    def test_promotes_first_organization_and_title(self):
+        c = Contact(
+            id="x", full_name="Joe",
+            organizations=["Bloggs Industries"],
+            titles=["VP"],
+        )
+        s = c.summary_dict()
+        assert s["organization"] == "Bloggs Industries"
+        assert s["title"] == "VP"
+        # No plural when only one
+        assert "organizations" not in s
+        assert "titles" not in s
+
+    def test_keeps_plural_when_multiple(self):
+        c = Contact(
+            id="x", full_name="Joe",
+            organizations=["Acme", "Globex"],
+        )
+        s = c.summary_dict()
+        assert s["organization"] == "Acme"
+        assert s["organizations"] == ["Acme", "Globex"]
+
+    def test_falls_back_to_id_when_no_name(self):
+        c = Contact(id="nameless-uid")
+        s = c.summary_dict()
+        assert s["name"] == "nameless-uid"
+
+
+# ── lookup_contact / search_contacts ────────────────────────────────────────
+
+
+def _client_with_contacts(account_id: str = "contacts-acct") -> MagicMock:
+    client = MagicMock(spec=JMAPClient)
+    client.session = JMAPSession(
+        api_url="https://api.example/jmap",
+        download_url="",
+        upload_url="",
+        account_id="mail-acct",
+        contacts_account_id=account_id,
+    )
+    client.CONTACTS_CAPABILITY = JMAPClient.CONTACTS_CAPABILITY
+    # Bind the unbound methods so they execute against our mock
+    client._require_contacts_account = lambda: JMAPClient._require_contacts_account(client)
+    return client
+
+
+class TestLookupContact:
+    async def test_returns_contact_when_found(self):
+        client = _client_with_contacts()
+        client._call = AsyncMock(return_value=[
+            ["ContactCard/query", {"ids": ["card-001"]}, "0"],
+            ["ContactCard/get", {"list": [_RFC9553_CARD]}, "1"],
+        ])
+        result = await JMAPClient.lookup_contact(client, "joe@bloggs.co")
+        assert result is not None
+        assert result.full_name == "Joe Bloggs"
+
+    async def test_returns_none_when_unknown(self):
+        """Unknown senders are NORMAL — must return None, not raise."""
+        client = _client_with_contacts()
+        client._call = AsyncMock(return_value=[
+            ["ContactCard/query", {"ids": []}, "0"],
+            ["ContactCard/get", {"list": []}, "1"],
+        ])
+        result = await JMAPClient.lookup_contact(client, "stranger@example.com")
+        assert result is None
+
+    async def test_query_uses_email_filter(self):
+        """Filter must be {email: address}, not {text: address} — the email
+        filter is exact-address matching per RFC 9610."""
+        client = _client_with_contacts()
+        client._call = AsyncMock(return_value=[
+            ["ContactCard/query", {"ids": []}, "0"],
+            ["ContactCard/get", {"list": []}, "1"],
+        ])
+        await JMAPClient.lookup_contact(client, "joe@bloggs.co")
+        call_args = client._call.await_args
+        method_calls = call_args.args[0]
+        query_call = method_calls[0]
+        assert query_call[0] == "ContactCard/query"
+        assert query_call[1]["filter"] == {"email": "joe@bloggs.co"}
+        # Capability must be requested
+        assert call_args.kwargs.get("extra_using") == [JMAPClient.CONTACTS_CAPABILITY]
+
+    async def test_uses_contacts_account_id(self):
+        """The accountId on JMAP calls must be the contacts one, not mail."""
+        client = _client_with_contacts(account_id="my-contacts-account-id")
+        client._call = AsyncMock(return_value=[
+            ["ContactCard/query", {"ids": []}, "0"],
+            ["ContactCard/get", {"list": []}, "1"],
+        ])
+        await JMAPClient.lookup_contact(client, "x@y.com")
+        method_calls = client._call.await_args.args[0]
+        assert method_calls[0][1]["accountId"] == "my-contacts-account-id"
+        assert method_calls[1][1]["accountId"] == "my-contacts-account-id"
+
+    async def test_raises_when_contacts_not_advertised(self):
+        """Fail fast and loud per project policy — no silent fallbacks."""
+        client = _client_with_contacts(account_id=None)
+        client._call = AsyncMock()
+        with pytest.raises(RuntimeError, match="does not advertise"):
+            await JMAPClient.lookup_contact(client, "x@y.com")
+        client._call.assert_not_awaited()
+
+
+class TestSearchContacts:
+    async def test_returns_list_of_contacts(self):
+        client = _client_with_contacts()
+        other_card = {**_RFC9553_CARD, "id": "card-002", "uid": "u2"}
+        client._call = AsyncMock(return_value=[
+            ["ContactCard/query", {"ids": ["card-001", "card-002"]}, "0"],
+            ["ContactCard/get", {"list": [_RFC9553_CARD, other_card]}, "1"],
+        ])
+        results = await JMAPClient.search_contacts(client, "bloggs")
+        assert len(results) == 2
+        assert all(isinstance(c, Contact) for c in results)
+
+    async def test_empty_returns_empty_list(self):
+        client = _client_with_contacts()
+        client._call = AsyncMock(return_value=[
+            ["ContactCard/query", {"ids": []}, "0"],
+            ["ContactCard/get", {"list": []}, "1"],
+        ])
+        assert await JMAPClient.search_contacts(client, "nobody") == []
+
+    async def test_uses_text_filter(self):
+        """search uses text filter (matches across all fields), unlike
+        lookup which uses email exact-match."""
+        client = _client_with_contacts()
+        client._call = AsyncMock(return_value=[
+            ["ContactCard/query", {"ids": []}, "0"],
+            ["ContactCard/get", {"list": []}, "1"],
+        ])
+        await JMAPClient.search_contacts(client, "guardian")
+        query_call = client._call.await_args.args[0][0]
+        assert query_call[1]["filter"] == {"text": "guardian"}
+
+    async def test_limit_is_passed(self):
+        client = _client_with_contacts()
+        client._call = AsyncMock(return_value=[
+            ["ContactCard/query", {"ids": []}, "0"],
+            ["ContactCard/get", {"list": []}, "1"],
+        ])
+        await JMAPClient.search_contacts(client, "x", limit=5)
+        assert client._call.await_args.args[0][0][1]["limit"] == 5
+
+
+# ── connect() — capability discovery ────────────────────────────────────────
+
+
+class TestConnectDiscoversContactsAccount:
+    async def test_populates_contacts_account_id_from_primary_accounts(self):
+        """Fastmail's primaryAccounts maps capability URIs → account IDs.
+        connect() must pluck the contacts one out so lookup_contact works."""
+        import httpx
+
+        fake_session_doc = {
+            "apiUrl": "https://api.example/jmap",
+            "downloadUrl": "https://api.example/download",
+            "uploadUrl": "https://api.example/upload",
+            "primaryAccounts": {
+                "urn:ietf:params:jmap:mail": "mail-acct",
+                "urn:ietf:params:jmap:contacts": "contacts-acct",
+            },
+            "accounts": {"mail-acct": {}, "contacts-acct": {}},
+            "capabilities": {},
+        }
+        mock_resp = MagicMock()
+        mock_resp.json.return_value = fake_session_doc
+        mock_resp.raise_for_status.return_value = None
+
+        client = JMAPClient.__new__(JMAPClient)
+        client.account = MagicMock(jmap_url="https://api.example/jmap-session")
+        client._client = MagicMock(spec=httpx.AsyncClient)
+        client._client.get = AsyncMock(return_value=mock_resp)
+        client.session = None
+
+        session = await client.connect()
+        assert session.account_id == "mail-acct"
+        assert session.contacts_account_id == "contacts-acct"
+
+    async def test_contacts_account_id_is_none_when_capability_missing(self):
+        """If the account doesn't advertise contacts, the field is None and
+        _require_contacts_account will raise at call time."""
+        import httpx
+
+        fake_session_doc = {
+            "apiUrl": "https://api.example/jmap",
+            "downloadUrl": "https://api.example/download",
+            "uploadUrl": "https://api.example/upload",
+            "primaryAccounts": {"urn:ietf:params:jmap:mail": "mail-acct"},
+            "accounts": {"mail-acct": {}},
+            "capabilities": {},
+        }
+        mock_resp = MagicMock()
+        mock_resp.json.return_value = fake_session_doc
+        mock_resp.raise_for_status.return_value = None
+
+        client = JMAPClient.__new__(JMAPClient)
+        client.account = MagicMock(jmap_url="https://api.example/jmap-session")
+        client._client = MagicMock(spec=httpx.AsyncClient)
+        client._client.get = AsyncMock(return_value=mock_resp)
+        client.session = None
+
+        session = await client.connect()
+        assert session.contacts_account_id is None

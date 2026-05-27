@@ -5,8 +5,10 @@ All notable changes to Courier are documented here. Format loosely based on
 
 ## [Unreleased]
 
-`email_search` mailbox filter (closes #38), `email_drafts()` primitive
-(closes #39), `calendar_update` folded-line fix (closes #45).
+Joan/Don gap closures and one calendar bug fix: `email_search` mailbox
+filter (closes #38), `email_drafts()` primitive (closes #39),
+`contact_lookup` + `contact_search` (closes #40 Phase 1),
+`calendar_update` folded-line fix (closes #45).
 
 ### Added
 
@@ -44,6 +46,41 @@ All notable changes to Courier are documented here. Format loosely based on
 
   Library-mode `JMAPClient.list_drafts(limit)` is the same primitive.
 
+- **`contact_lookup(address)`** — look up a single contact in the Fastmail
+  address book by exact email address. Returns
+  `{"found": true, "name": "...", "organization": "...", ...}` on hit,
+  or `{"found": false, "address": "..."}` when unknown. Unknown senders
+  are NORMAL and never raise. Uses JMAP `ContactCard/query` with the
+  `email` filter (RFC 9610 §3.2.2).
+
+  ```jsonc
+  {"name": "contact_lookup",
+   "arguments": {"address": "sender@example.com"}}
+  ```
+
+- **`contact_search(query, limit=20)`** — free-text address-book search.
+  Matches across name, emails, phones, organizations, and addresses
+  via the JMAP `text` filter. Returns a list of contact summaries
+  sorted by surname; empty result returns `[]`.
+
+  ```jsonc
+  {"name": "contact_search",
+   "arguments": {"query": "Guardian", "limit": 10}}
+  ```
+
+- **`Contact` dataclass** + **`JMAPClient.lookup_contact()` /
+  `search_contacts()`** — the library-side primitives behind the two
+  MCP tools. Contact is the flat, context-window-optimized counterpart
+  to Email/Event; `from_jmap()` is intentionally tolerant of partial
+  JSContact (RFC 9553) cards.
+
+- **`JMAPSession.contacts_account_id`** + **`_call(extra_using=...)`** —
+  session now discovers the contacts accountId from `primaryAccounts`
+  at connect time, and `_call()` accepts extra capability URIs so
+  individual methods can opt into `urn:ietf:params:jmap:contacts`
+  (and future capabilities) without bloating the default `using` list
+  on every request.
+
 ### Fixed
 
 - **`calendar_update` no longer corrupts long property values.** Closes
@@ -78,6 +115,21 @@ erodes the Joan/Don pattern: one false-positive "send this now" in the
 briefing costs more than ten correct ones. `email_drafts()` provides the
 authoritative answer so sweeps can say "0 drafts pending" with certainty,
 and `created_at` enables stale-draft alerting on top.
+
+`contact_lookup` / `contact_search` — Joan knows everyone in the Rolodex;
+Don asks "what does Wally Hooper want?" and Joan answers — she doesn't read
+back the email address. Before this release, every sender was identified as
+`from: foo@bar.com` with no graph back to who the human actually is. The
+sweep skill's "Joan pass" was asked to reconcile this manually for each
+email. Now a single `contact_lookup` call returns `{name, organization,
+title, phones, ...}` so the briefing can say "email from Catherine Tucker
+(Guardian, Head of Talent & Org Development)" instead of
+`catherine_tucker@glic.com`.
+
+Phase 2 (vault cross-reference against `Knowledge/People/*.md`) is
+intentionally out of scope — that belongs in a separate vault-side
+resolver, not in Courier. This PR exposes the JMAP Contacts surface that
+Phase 2 will build on.
 
 ## [0.5.5] — 2026-04-29
 

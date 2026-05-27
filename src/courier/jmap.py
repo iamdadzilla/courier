@@ -71,8 +71,13 @@ class JMAPSession:
     api_url: str
     download_url: str
     upload_url: str
-    account_id: str
+    account_id: str  # primaryAccounts[urn:ietf:params:jmap:mail]
     capabilities: dict[str, Any] = field(default_factory=dict)
+    # Per-capability account ids — Fastmail's "personal" account usually
+    # serves mail + contacts + calendar from the same accountId, but the
+    # JMAP spec allows them to differ, so we discover and store each
+    # explicitly. Read from primaryAccounts at connect time.
+    contacts_account_id: str | None = None
 
 
 @dataclass
@@ -221,6 +226,180 @@ class Draft(Email):
         return result
 
 
+@dataclass
+class Contact:
+    """Context-window-optimized representation of a JMAP ContactCard.
+
+    Closes #40 — Phase 1 of sender→contact reconciliation.
+
+    Implemented against RFC 9610 (JMAP for Contacts), which builds on
+    RFC 9553 (JSContact). The from_jmap() factory is intentionally
+    *defensive*: every JSContact sub-field is optional and structured as
+    indexed-objects (``{"0": {...}, "1": {...}}``) rather than arrays, so
+    we walk them tolerantly and extract what we can. When Fastmail returns
+    a partial card, we don't fail — we return whatever's there with the
+    rest as empty defaults.
+
+    Not a faithful round-trip — this is an agent-shaped view for "who is
+    this sender?" lookups. For full ContactCard manipulation, call JMAP
+    directly.
+    """
+
+    id: str
+    uid: str = ""
+    full_name: str = ""
+    given: str = ""
+    surname: str = ""
+    emails: list[dict[str, str]] = field(default_factory=list)  # [{"address", "label"}]
+    phones: list[dict[str, str]] = field(default_factory=list)  # [{"number", "label"}]
+    organizations: list[str] = field(default_factory=list)  # company names
+    titles: list[str] = field(default_factory=list)  # job titles
+    addresses: list[str] = field(default_factory=list)  # formatted address strings
+    online_services: list[dict[str, str]] = field(default_factory=list)  # [{"service", "uri"}]
+    notes: str = ""
+    kind: str = "individual"
+    created: str = ""
+    updated: str = ""
+
+    @classmethod
+    def from_jmap(cls, raw: dict[str, Any]) -> Contact:
+        """Parse a JMAP ContactCard response into a flat Contact.
+
+        Tolerant to missing fields — JSContact only requires ``id`` and
+        ``addressBookIds``. Everything else is optional.
+        """
+        # Name — assemble full_name from components (RFC 9553 §2.2.1)
+        name_obj = raw.get("name") or {}
+        components = name_obj.get("components") or []
+        given_parts: list[str] = []
+        surname_parts: list[str] = []
+        full_parts: list[str] = []
+        for c in components:
+            kind = c.get("kind", "")
+            value = c.get("value", "")
+            if not value:
+                continue
+            full_parts.append(value)
+            if kind == "given":
+                given_parts.append(value)
+            elif kind == "surname":
+                surname_parts.append(value)
+        # Prefer JSContact's explicit "full" name if provided; otherwise compose
+        full_name = name_obj.get("full") or " ".join(full_parts)
+
+        # Emails — indexed object → list of {address, label}
+        emails: list[dict[str, str]] = []
+        for entry in (raw.get("emails") or {}).values():
+            addr = entry.get("address") or ""
+            if not addr:
+                continue
+            label = entry.get("label") or _contexts_to_label(entry.get("contexts"))
+            emails.append({"address": addr, "label": label})
+
+        # Phones — same indexed-object pattern
+        phones: list[dict[str, str]] = []
+        for entry in (raw.get("phones") or {}).values():
+            number = entry.get("number") or ""
+            if not number:
+                continue
+            label = entry.get("label") or _contexts_to_label(entry.get("contexts"))
+            phones.append({"number": number, "label": label})
+
+        # Organizations — each entry has a `name` and optionally `units`,
+        # and titles MAY live as a sibling top-level "titles" object
+        organizations: list[str] = []
+        for entry in (raw.get("organizations") or {}).values():
+            org_name = entry.get("name") or ""
+            if org_name:
+                organizations.append(org_name)
+
+        titles: list[str] = []
+        for entry in (raw.get("titles") or {}).values():
+            t = entry.get("name") or entry.get("title") or ""
+            if t:
+                titles.append(t)
+
+        # Addresses — flatten components to a single line per address
+        addresses: list[str] = []
+        for entry in (raw.get("addresses") or {}).values():
+            full = entry.get("full")
+            if full:
+                addresses.append(full)
+                continue
+            parts = [c.get("value", "") for c in (entry.get("components") or [])]
+            addr_str = ", ".join(p for p in parts if p)
+            if addr_str:
+                addresses.append(addr_str)
+
+        # Online services — preserved verbatim for context
+        online: list[dict[str, str]] = []
+        for entry in (raw.get("onlineServices") or {}).values():
+            service = entry.get("service") or entry.get("label") or ""
+            uri = entry.get("uri") or entry.get("user") or ""
+            if uri:
+                online.append({"service": service, "uri": uri})
+
+        # Notes — concatenate; JSContact represents notes as an indexed object
+        # of {note: str} entries
+        note_chunks: list[str] = []
+        for entry in (raw.get("notes") or {}).values():
+            n = entry.get("note") or ""
+            if n:
+                note_chunks.append(n)
+        notes = "\n\n".join(note_chunks)
+
+        return cls(
+            id=raw.get("id", ""),
+            uid=raw.get("uid", ""),
+            full_name=full_name.strip(),
+            given=" ".join(given_parts),
+            surname=" ".join(surname_parts),
+            emails=emails,
+            phones=phones,
+            organizations=organizations,
+            titles=titles,
+            addresses=addresses,
+            online_services=online,
+            notes=notes,
+            kind=raw.get("kind") or "individual",
+            created=raw.get("created", ""),
+            updated=raw.get("updated", ""),
+        )
+
+    def summary_dict(self) -> dict[str, Any]:
+        """Context-efficient view for MCP tool output. Drops empty fields
+        so the LLM isn't reading rows of empty values."""
+        result: dict[str, Any] = {"id": self.id, "name": self.full_name or self.id}
+        if self.organizations:
+            result["organization"] = self.organizations[0]  # primary
+            if len(self.organizations) > 1:
+                result["organizations"] = self.organizations
+        if self.titles:
+            result["title"] = self.titles[0]
+            if len(self.titles) > 1:
+                result["titles"] = self.titles
+        if self.emails:
+            result["emails"] = self.emails
+        if self.phones:
+            result["phones"] = self.phones
+        if self.addresses:
+            result["addresses"] = self.addresses
+        if self.online_services:
+            result["online"] = self.online_services
+        if self.notes:
+            result["notes"] = self.notes
+        if self.updated:
+            result["updated"] = self.updated
+        return result
+
+
+def _contexts_to_label(contexts: dict[str, Any] | None) -> str:
+    """JSContact contexts ({work: true, private: true}) → comma-joined label."""
+    if not contexts:
+        return ""
+    return ", ".join(k for k, v in contexts.items() if v)
+
+
 def _first_or_str(value: Any) -> str | None:
     """Normalize a JMAP field that may be a string, a list of strings, or None.
 
@@ -324,6 +503,12 @@ class JMAPClient:
             "urn:ietf:params:jmap:mail",
             next(iter(data.get("accounts", {}).keys()), ""),
         )
+        # Contacts may live in a separate account (per JMAP spec); on
+        # Fastmail it's usually the same one as mail, but we look it up
+        # explicitly so the code works if that ever changes. None when
+        # the account doesn't advertise the contacts capability — callers
+        # of contacts methods fail fast and loud at call time.
+        contacts_account_id = primary.get("urn:ietf:params:jmap:contacts")
 
         self.session = JMAPSession(
             api_url=data["apiUrl"],
@@ -331,20 +516,34 @@ class JMAPClient:
             upload_url=data["uploadUrl"],
             account_id=account_id,
             capabilities=data.get("capabilities", {}),
+            contacts_account_id=contacts_account_id,
         )
         return self.session
 
-    async def _call(self, method_calls: list[list]) -> list[list]:
-        """Execute JMAP method calls."""
+    async def _call(
+        self,
+        method_calls: list[list],
+        extra_using: list[str] | None = None,
+    ) -> list[list]:
+        """Execute JMAP method calls.
+
+        ``extra_using`` adds capability URIs to the default mail/submission
+        set — e.g. ``urn:ietf:params:jmap:contacts`` for ContactCard/* methods.
+        Required by the JMAP spec (§3.3): the server only accepts method calls
+        for capabilities the request declared.
+        """
         if not self.session:
             await self.connect()
 
+        using = [
+            "urn:ietf:params:jmap:core",
+            "urn:ietf:params:jmap:mail",
+            "urn:ietf:params:jmap:submission",
+        ]
+        if extra_using:
+            using.extend(extra_using)
         payload = {
-            "using": [
-                "urn:ietf:params:jmap:core",
-                "urn:ietf:params:jmap:mail",
-                "urn:ietf:params:jmap:submission",
-            ],
+            "using": using,
             "methodCalls": method_calls,
         }
 
@@ -902,6 +1101,109 @@ class JMAPClient:
         drafts_id = await self.get_mailbox_id("drafts")
         emails = await self.search_emails(mailbox_id=drafts_id, limit=limit)
         return [Draft.from_email(e) for e in emails]
+
+    # ── ContactCard (RFC 9610) — Phase 1 of #40 ─────────────────────────
+
+    CONTACTS_CAPABILITY = "urn:ietf:params:jmap:contacts"
+
+    def _require_contacts_account(self) -> str:
+        """Return the contacts accountId, raising if not advertised.
+
+        Per project policy: fail fast and loud rather than swallow into a
+        silent fallback. If the user's account doesn't expose contacts,
+        the right answer is a clear error, not a best-guess of accountId.
+        """
+        if not self.session:
+            raise RuntimeError("JMAP session not connected — call connect() first")
+        aid = self.session.contacts_account_id
+        if not aid:
+            raise RuntimeError(
+                "This Fastmail account does not advertise the JMAP Contacts "
+                f"capability ({self.CONTACTS_CAPABILITY}). Cannot run contact "
+                "lookups."
+            )
+        return aid
+
+    async def lookup_contact(self, address: str) -> Contact | None:
+        """Find a single contact by email address (closes #40, Phase 1).
+
+        Returns ``None`` (not an error) when no contact has this address —
+        unknown senders are normal, and the Joan/Don use case calls this
+        per-sender so it must degrade gracefully.
+
+        Uses ``ContactCard/query`` with the ``email`` filter (RFC 9610 §3.2.2)
+        chained into ``ContactCard/get`` for the matched card.
+        """
+        account_id = self._require_contacts_account()
+        responses = await self._call(
+            [
+                [
+                    "ContactCard/query",
+                    {
+                        "accountId": account_id,
+                        "filter": {"email": address},
+                        "limit": 1,
+                    },
+                    "0",
+                ],
+                [
+                    "ContactCard/get",
+                    {
+                        "accountId": account_id,
+                        "#ids": {"resultOf": "0", "name": "ContactCard/query", "path": "/ids"},
+                    },
+                    "1",
+                ],
+            ],
+            extra_using=[self.CONTACTS_CAPABILITY],
+        )
+        # Find the ContactCard/get response by name (don't assume slot order)
+        cards: list[dict[str, Any]] = []
+        for r in responses:
+            if r[0] == "ContactCard/get":
+                cards = r[1].get("list") or []
+                break
+        if not cards:
+            return None
+        return Contact.from_jmap(cards[0])
+
+    async def search_contacts(self, query: str, limit: int = 20) -> list[Contact]:
+        """Free-text search across the address book (closes #40, Phase 1).
+
+        Uses the ``text`` filter (RFC 9610 §3.2.2) which matches across name,
+        emails, phones, organizations, and addresses. Sorted by name when
+        the server supports it. Empty result returns ``[]``.
+        """
+        account_id = self._require_contacts_account()
+        responses = await self._call(
+            [
+                [
+                    "ContactCard/query",
+                    {
+                        "accountId": account_id,
+                        "filter": {"text": query},
+                        "sort": [{"property": "name/surname", "isAscending": True}],
+                        "limit": limit,
+                    },
+                    "0",
+                ],
+                [
+                    "ContactCard/get",
+                    {
+                        "accountId": account_id,
+                        "#ids": {"resultOf": "0", "name": "ContactCard/query", "path": "/ids"},
+                    },
+                    "1",
+                ],
+            ],
+            extra_using=[self.CONTACTS_CAPABILITY],
+        )
+        cards: list[dict[str, Any]] = []
+        for r in responses:
+            if r[0] == "ContactCard/get":
+                cards = r[1].get("list") or []
+                break
+        return [Contact.from_jmap(c) for c in cards]
 
     async def get_email(self, email_id: str) -> Email:
         """Get a single email by ID."""
