@@ -5,8 +5,8 @@ All notable changes to Courier are documented here. Format loosely based on
 
 ## [Unreleased]
 
-Joan/Don gap closures: `email_search` mailbox filter (closes #38),
-`email_drafts()` primitive (closes #39).
+`email_search` mailbox filter (closes #38), `email_drafts()` primitive
+(closes #39), `calendar_update` folded-line fix (closes #45).
 
 ### Added
 
@@ -43,6 +43,20 @@ Joan/Don gap closures: `email_search` mailbox filter (closes #38),
     doesn't need to re-check mailbox membership.
 
   Library-mode `JMAPClient.list_drafts(limit)` is the same primitive.
+
+### Fixed
+
+- **`calendar_update` no longer corrupts long property values.** Closes
+  #45. The walk that rewrites VEVENT property lines now unfolds RFC 5545
+  §3.1 line continuations first, so a long folded `SUMMARY` /
+  `LOCATION` / `DESCRIPTION` is replaced as a single logical line. The
+  previous behavior matched only the first physical line of a folded
+  property and left the continuation orphaned — when the CalDAV server
+  unfolded the result, you got `new_value + leftover_tail_of_old_value`,
+  and a second update with the same value compounded the corruption.
+  After the fix, repeated updates with the same value converge (idempotent).
+  The latent partner bug in `attendees=` (folded ATTENDEE drop leaving
+  an orphan continuation) is also fixed by the same unfold step.
 
 ### Why this exists
 

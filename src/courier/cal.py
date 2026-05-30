@@ -964,6 +964,47 @@ END:VCALENDAR"""
         )
 
     @staticmethod
+    def _unfold_ical_lines(ical_text: str) -> list[str]:
+        """Unfold an iCalendar text into logical lines per RFC 5545 §3.1.
+
+        iCalendar serializers fold lines longer than 75 octets by inserting
+        CRLF + a single space (or HTAB). To unfold, strip the CRLF + leading
+        whitespace from every continuation line and merge it into the
+        preceding logical line. CR status of the *final* physical segment
+        of each logical line is preserved as a trailing ``"\\r"``.
+
+        Without this step, the property-replacement walk in
+        ``_apply_update_to_ical`` only matches the first physical line of
+        a folded property and leaves orphaned continuation lines behind —
+        which the CalDAV server then unfolds against the new (replaced)
+        first line, corrupting the property value. This was bug #45:
+        a long ``SUMMARY`` got "in-place" overwrites that compounded on
+        retry.
+
+        Empty input returns ``[""]`` for round-trip with the caller's
+        existing split-rejoin pattern.
+        """
+        if not ical_text:
+            return [""]
+        physical = ical_text.split("\n")
+        logical: list[str] = []
+        for line in physical:
+            had_cr = line.endswith("\r")
+            body = line[:-1] if had_cr else line
+            if body.startswith(" ") or body.startswith("\t"):
+                # Continuation — append to previous logical line (drop fold char)
+                if logical:
+                    prev = logical[-1]
+                    prev_had_cr = prev.endswith("\r")
+                    prev_body = prev[:-1] if prev_had_cr else prev
+                    logical[-1] = prev_body + body[1:] + ("\r" if had_cr else "")
+                    continue
+                # Orphan continuation at the start of input — preserve verbatim;
+                # malformed input, but don't lose data.
+            logical.append(line)
+        return logical
+
+    @staticmethod
     def _apply_update_to_ical(ical_text: str, **fields: Any) -> str:
         """Rewrite VEVENT property lines per the given field overrides.
 
@@ -978,9 +1019,13 @@ END:VCALENDAR"""
 
         Unsupported fields or invalid ``show_as`` raise ``ValueError``.
 
-        Limitation: does not unfold RFC 5545 §3.1 long-line continuations.
-        If a real payload has folded property lines we'll handle it then —
-        fail loudly beats paper-over.
+        Folded property lines (RFC 5545 §3.1) are unfolded into logical
+        lines before the walk so a long ``SUMMARY`` / ``LOCATION`` /
+        ``DESCRIPTION`` is replaced atomically, not split across a
+        replacement and an orphaned continuation. Output is emitted
+        unfolded — CalDAV servers re-fold on storage as needed; the
+        ``create_event`` path here writes unfolded lines too, so this
+        matches existing wire behavior.
         """
         supported = {
             "summary", "location", "description",
@@ -1014,7 +1059,9 @@ END:VCALENDAR"""
 
         attendees_param = fields.get("attendees")  # None means "don't touch"
 
-        lines = ical_text.split("\n")
+        # Unfold folded property lines (RFC 5545 §3.1) so the walk below
+        # operates on logical lines — the bug #45 fix.
+        lines = CalDAVClient._unfold_ical_lines(ical_text)
         out_lines: list[str] = []
 
         for line in lines:
