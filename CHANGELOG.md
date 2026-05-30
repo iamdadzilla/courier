@@ -5,10 +5,27 @@ All notable changes to Courier are documented here. Format loosely based on
 
 ## [Unreleased]
 
-Joan/Don gap closures and one calendar bug fix: `email_search` mailbox
-filter (closes #38), `email_drafts()` primitive (closes #39),
-`contact_lookup` + `contact_search` (closes #40 Phase 1),
-`calendar_update` folded-line fix (closes #45).
+## [0.6.0] — 2026-05-29
+
+**Joan/Don gaps shipped.** All five capability gaps surfaced from the
+2026-05-14 morning sweep closed in one session, plus the
+`calendar_update` corruption bug found mid-shipping. `COURIER_CONFIG_DIR`
+support for isolated personal/business configurations also landed.
+
+Tools added: `email_search(mailbox=...)`, `email_drafts(limit, body_mode)`,
+`contact_lookup(address)`, `contact_search(query, limit)`. Bug fixed:
+`calendar_update` no longer corrupts long folded property values
+(RFC 5545 §3.1 line unfolding now applied). Configuration: new
+`COURIER_CONFIG_DIR` env var + `--config-dir` CLI flag.
+
+Issues closed: #38, #39, #40 (Phase 1), #45.
+
+⚠️ **`contact_lookup` / `contact_search` ship pure spec-based** (RFC 9610
++ RFC 9553) — mocked tests against `_RFC9553_CARD` fixture pass, but
+Fastmail's actual ContactCard response shape has not been empirically
+verified against a live account. Defensive `.get()` parser means worst
+case is empty fields, not crashes. Report shape mismatches; the parser
+is easy to patch.
 
 ### Added
 
