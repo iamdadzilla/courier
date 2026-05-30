@@ -317,6 +317,36 @@ TOOLS = [
         },
     ),
     Tool(
+        name="email_drafts",
+        description=(
+            "List items currently in the Drafts role mailbox — the authoritative "
+            "answer to 'what's actually in my Drafts folder right now?' Resolves "
+            "by JMAP role, not by hardcoded ID. Empty drafts returns []. "
+            "Each item includes `created_at` (JMAP receivedAt — first-saved "
+            "time, useful for stale-draft alerting), `last_modified_at` (currently "
+            "equals created_at; JMAP doesn't expose modification timestamps), and "
+            "`has_been_sent: false` (always — they're drafts). "
+            "Use this instead of inferring draft-ness from message state — that "
+            "heuristic has produced false positives that flagged sent emails as "
+            "pending."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "limit": {"type": "integer", "description": "Max drafts to fetch", "default": 50},
+                "body_mode": {
+                    "type": "string",
+                    "enum": ["snippet", "none"],
+                    "default": "snippet",
+                    "description": (
+                        "How much body to include. 'snippet' = 200-char preview; "
+                        "'none' = omit body entirely (smallest payload)."
+                    ),
+                },
+            },
+        },
+    ),
+    Tool(
         name="email_search",
         description="Search emails with flexible filters.",
         inputSchema={
@@ -956,6 +986,20 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
                         for e, t in items
                     ]
             return _text(result)
+
+        elif name == "email_drafts":
+            jmap = await _get_jmap()
+            body_mode = arguments.get("body_mode", "snippet")
+            if body_mode == "none":
+                summary_kwargs = {"include_body": False}
+            elif body_mode == "snippet":
+                summary_kwargs = {"max_body": 200}
+            else:
+                raise ValueError(
+                    f"body_mode must be 'snippet' or 'none' (got {body_mode!r})"
+                )
+            drafts = await jmap.list_drafts(limit=arguments.get("limit", 50))
+            return _text([d.summary(**summary_kwargs) for d in drafts])
 
         elif name == "email_search":
             jmap = await _get_jmap()

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from courier.jmap import Attachment, Email, JMAPClient
+from courier.jmap import Attachment, Draft, Email, JMAPClient
 from tests.conftest import make_email
 
 
@@ -425,3 +425,74 @@ class TestAttachmentSummary:
             "type": "application/pdf", "size": 2048,
             "disposition": "attachment",
         }
+
+
+# ── Draft (closes #39) ──────────────────────────────────────────────────────
+
+
+class TestDraftDataclass:
+    """``Draft`` extends ``Email`` with three fields for stale-draft alerting."""
+
+    def test_from_email_preserves_all_email_fields(self):
+        e = make_email(
+            id="msg-123",
+            subject="Half-written",
+            body_text="Hi Jim, just wanted to —",
+            date="2026-05-20T14:00:00Z",
+            from_address="jim@hi-team.net",
+        )
+        d = Draft.from_email(e)
+        # Every Email field round-trips identically
+        assert d.id == e.id
+        assert d.subject == e.subject
+        assert d.body_text == e.body_text
+        assert d.from_address == e.from_address
+        assert d.date == e.date
+        assert d.mailbox_ids == e.mailbox_ids
+
+    def test_from_email_seeds_created_at_from_received_at(self):
+        """``date`` is JMAP ``receivedAt``; for drafts that's first-saved time."""
+        e = make_email(date="2026-05-20T14:00:00Z")
+        d = Draft.from_email(e)
+        assert d.created_at == "2026-05-20T14:00:00Z"
+
+    def test_from_email_seeds_last_modified_at_equal_to_created_at(self):
+        """JMAP doesn't expose a per-Email modification timestamp;
+        ``last_modified_at`` mirrors ``created_at`` until it does."""
+        e = make_email(date="2026-05-20T14:00:00Z")
+        d = Draft.from_email(e)
+        assert d.last_modified_at == d.created_at
+
+    def test_from_email_has_been_sent_always_false(self):
+        """Drafts haven't been sent — that's tautological."""
+        e = make_email()
+        d = Draft.from_email(e)
+        assert d.has_been_sent is False
+
+    def test_summary_includes_draft_specific_fields(self):
+        e = make_email(date="2026-05-20T14:00:00Z")
+        d = Draft.from_email(e)
+        s = d.summary()
+        assert s["created_at"] == "2026-05-20T14:00:00Z"
+        assert s["last_modified_at"] == "2026-05-20T14:00:00Z"
+        assert s["has_been_sent"] is False
+
+    def test_summary_still_includes_all_email_fields(self):
+        """Draft.summary() must be a superset of Email.summary() keys —
+        downstream tooling expecting Email shape shouldn't break."""
+        d = Draft.from_email(make_email())
+        email_keys = set(make_email().summary().keys())
+        draft_keys = set(d.summary().keys())
+        assert email_keys <= draft_keys  # subset
+        # And exactly three new keys, nothing more
+        assert draft_keys - email_keys == {"created_at", "last_modified_at", "has_been_sent"}
+
+    def test_summary_body_mode_none_works(self):
+        """body_mode=none on the MCP tool passes include_body=False — must
+        propagate through the override."""
+        d = Draft.from_email(make_email(body_text="x" * 500))
+        s = d.summary(include_body=False)
+        assert "body" not in s
+        # Draft-specific fields still present
+        assert "created_at" in s
+        assert "has_been_sent" in s

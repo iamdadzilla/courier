@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import html as _html
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from datetime import datetime, timezone
 from typing import Any
 
@@ -160,6 +160,64 @@ class Email:
                 "..." if len(self.body_text) > max_body else ""
             )
             result["body"] = body
+        return result
+
+
+@dataclass
+class Draft(Email):
+    """A draft email — an Email that's currently sitting in the drafts mailbox.
+
+    Adds three fields beyond Email to support stale-draft alerting (closes #39).
+
+    ``created_at`` reflects the JMAP ``receivedAt`` property — for items
+    composed locally via ``Email/set`` (i.e. drafts), this is the first-saved
+    time. That's the contract the sweep skill depends on for "draft has been
+    sitting unsent for N days" alerting: ``now - created_at`` is the right
+    number to threshold.
+
+    ``last_modified_at`` is included for API completeness but currently equals
+    ``created_at`` — the JMAP spec does not surface a per-Email modification
+    timestamp (you can detect *that* a change happened via ``Email/changes``,
+    but not *when* a specific Email was last touched). When/if Fastmail or the
+    JMAP spec exposes this, populate it here. For now, document the limitation
+    and don't fabricate.
+
+    ``has_been_sent`` is always ``False`` by construction — if an Email is in
+    the drafts role mailbox, it hasn't been sent. The field is explicit (not
+    inferred from mailbox membership at the call site) so downstream tooling
+    doesn't need to re-check.
+    """
+
+    created_at: str = ""
+    last_modified_at: str = ""
+    has_been_sent: bool = False
+
+    @classmethod
+    def from_email(cls, email: Email) -> Draft:
+        """Wrap an ``Email`` as a ``Draft``, deriving the three extra fields.
+
+        Use this when loading from JMAP — every field on Email is preserved,
+        and ``created_at`` / ``last_modified_at`` are seeded from ``date``
+        (which itself comes from JMAP ``receivedAt``).
+        """
+        base = {f.name: getattr(email, f.name) for f in fields(Email)}
+        return cls(
+            **base,
+            created_at=email.date,
+            last_modified_at=email.date,
+            has_been_sent=False,
+        )
+
+    def summary(
+        self,
+        max_body: int = 200,
+        include_body: bool = True,
+    ) -> dict[str, Any]:
+        """Extends ``Email.summary()`` with the three draft-specific fields."""
+        result = super().summary(max_body=max_body, include_body=include_body)
+        result["created_at"] = self.created_at
+        result["last_modified_at"] = self.last_modified_at
+        result["has_been_sent"] = self.has_been_sent
         return result
 
 
@@ -826,6 +884,24 @@ class JMAPClient:
             after=after,
             limit=limit,
         )
+
+    async def list_drafts(self, limit: int = 50) -> list[Draft]:
+        """List items currently in the Drafts role mailbox (closes #39).
+
+        Returns the items in the ``drafts`` role mailbox at call time —
+        not a cached snapshot. The drafts mailbox is resolved by ``role``
+        (not by hardcoded ID) so the method works across Fastmail accounts
+        and follows the mailbox if its ID ever changes.
+
+        Empty drafts folder returns ``[]``, not an error.
+
+        Provides the authoritative "what's actually in Drafts?" primitive
+        the sweep skill needs to replace its heuristic draft-detection —
+        the original gap that flagged sent emails as pending drafts.
+        """
+        drafts_id = await self.get_mailbox_id("drafts")
+        emails = await self.search_emails(mailbox_id=drafts_id, limit=limit)
+        return [Draft.from_email(e) for e in emails]
 
     async def get_email(self, email_id: str) -> Email:
         """Get a single email by ID."""
