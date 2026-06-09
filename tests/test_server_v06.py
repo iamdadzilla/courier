@@ -469,3 +469,93 @@ async def test_call_tool_contact_search_uses_default_limit():
         await call_tool("contact_search", {"query": "x"})
 
     mock_jmap.search_contacts.assert_awaited_once_with("x", limit=20)
+
+
+# ---------------------------------------------------------------------------
+# courier_status live probe + version — closes #37
+# ---------------------------------------------------------------------------
+
+
+def _status_patches(jmap_behavior, caldav_behavior):
+    """Common patch set for courier_status tests.
+
+    ``jmap_behavior`` / ``caldav_behavior``: a mock client, or an Exception
+    instance to raise (probing a dead backend must yield False, not error).
+    """
+    mock_account = MagicMock(account_id="fastmail", provider="fastmail")
+    mock_config = MagicMock()
+    mock_config.get_account.return_value = mock_account
+    mock_state = MagicMock()
+    mock_state.get_watermark.return_value = None
+
+    async def fake_get_jmap():
+        if isinstance(jmap_behavior, Exception):
+            raise jmap_behavior
+        return jmap_behavior
+
+    def fake_get_caldav():
+        if isinstance(caldav_behavior, Exception):
+            raise caldav_behavior
+        return caldav_behavior
+
+    return (
+        patch("courier.server._get_config", return_value=mock_config),
+        patch("courier.server._get_state", return_value=mock_state),
+        patch("courier.server._get_jmap", side_effect=fake_get_jmap),
+        patch("courier.server._get_caldav", side_effect=fake_get_caldav),
+    )
+
+
+@pytest.mark.asyncio
+async def test_courier_status_reports_version():
+    """`version` lets the caller verify which build is live after upgrades."""
+    import courier
+    from courier.server import call_tool
+
+    mock_jmap = MagicMock()
+    mock_jmap.session = MagicMock()
+    mock_cal = MagicMock(_calendars=[MagicMock()])
+    p1, p2, p3, p4 = _status_patches(mock_jmap, mock_cal)
+    with p1, p2, p3, p4:
+        result = await call_tool("courier_status", {})
+
+    payload = json.loads(result[0].text)
+    assert payload["version"] == courier.__version__
+
+
+@pytest.mark.asyncio
+async def test_courier_status_probes_cold_start():
+    """The #37 bug: a cold-started server answered false-false because the
+    handler read the lazy singletons instead of probing. The probe must
+    CALL _get_jmap/_get_caldav (which connect) and report their results."""
+    from courier.server import call_tool
+
+    mock_jmap = MagicMock()
+    mock_jmap.session = MagicMock()  # connect succeeded
+    mock_cal = MagicMock(_calendars=[MagicMock()])
+    p1, p2, p3, p4 = _status_patches(mock_jmap, mock_cal)
+    with p1, p2, p3, p4:
+        result = await call_tool("courier_status", {})
+
+    payload = json.loads(result[0].text)
+    assert payload["jmap_connected"] is True
+    assert payload["caldav_connected"] is True
+
+
+@pytest.mark.asyncio
+async def test_courier_status_dead_backends_report_false_not_error():
+    """Probing a dead backend yields False flags — never an error payload.
+    Reporting liveness is this tool's one job (Client.status() contract)."""
+    from courier.server import call_tool
+
+    p1, p2, p3, p4 = _status_patches(
+        ConnectionError("jmap down"), ConnectionError("caldav down")
+    )
+    with p1, p2, p3, p4:
+        result = await call_tool("courier_status", {})
+
+    payload = json.loads(result[0].text)
+    assert payload["jmap_connected"] is False
+    assert payload["caldav_connected"] is False
+    assert "error" not in payload
+    assert "version" in payload  # version still reported when backends are down

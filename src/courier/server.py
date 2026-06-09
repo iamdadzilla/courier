@@ -15,6 +15,7 @@ from mcp.server import Server
 from mcp.server.stdio import stdio_server
 from mcp.types import TextContent, Tool
 
+from . import __version__
 from .cal import CalDAVClient
 from .config import CourierConfig
 from .jmap import JMAPClient
@@ -950,7 +951,13 @@ TOOLS = [
     # Meta
     Tool(
         name="courier_status",
-        description="Get Courier connection status, account info, and watermark state.",
+        description=(
+            "Get Courier version, connection status, account info, and "
+            "watermark state. Performs a LIVE probe — attempts JMAP and "
+            "CalDAV connections rather than reporting cached state, so the "
+            "answer is trustworthy even on a cold-started server. `version` "
+            "tells you which build is running (useful after upgrades)."
+        ),
         inputSchema={"type": "object", "properties": {}},
     ),
 ]
@@ -1353,11 +1360,32 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
             config = _get_config()
             state = _get_state()
             account = config.get_account()
+
+            # Live probe (closes #37): attempt the connections rather than
+            # reporting the lazy singletons' cold-start state — a fresh
+            # subprocess used to answer false-false until some other tool
+            # happened to connect. Failures are swallowed into False flags;
+            # reporting liveness is this tool's one job (same contract as
+            # the library's Client.status()).
+            jmap_connected = False
+            try:
+                jmap = await _get_jmap()
+                jmap_connected = jmap.session is not None
+            except Exception:
+                pass
+            caldav_connected = False
+            try:
+                cal = _get_caldav()
+                caldav_connected = bool(getattr(cal, "_calendars", None))
+            except Exception:
+                pass
+
             status = {
+                "version": __version__,
                 "account": account.account_id,
                 "provider": account.provider,
-                "jmap_connected": _jmap is not None and _jmap.session is not None,
-                "caldav_connected": _caldav is not None and bool(getattr(_caldav, '_calendars', None)),
+                "jmap_connected": jmap_connected,
+                "caldav_connected": caldav_connected,
             }
 
             # Include watermark info
