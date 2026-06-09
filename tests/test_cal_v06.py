@@ -236,3 +236,68 @@ class TestCalendarUpdateFoldedSummary:
         assert any("new@example.com" in line for line in out.split("\n"))
         # The old folded one is gone (no fragment of the old display name)
         assert "long@example.com" not in out
+
+
+# ---------------------------------------------------------------------------
+# _update_partstat on folded ATTENDEE lines — the #46 follow-up
+# ---------------------------------------------------------------------------
+
+
+class TestUpdatePartstatFolded:
+    """Same RFC 5545 §3.1 bug class as #45, in the RSVP path. Before the
+    fix, a folded ATTENDEE whose mailto: landed on the continuation line
+    never matched — the RSVP raised "no ATTENDEE line matches"."""
+
+    def test_mailto_on_continuation_line_matches(self):
+        """The failure mode: long CN parameter folds the line so mailto:
+        is on the continuation. Must match and update PARTSTAT."""
+        ical = (
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:fold-rsvp\r\n"
+            "ATTENDEE;RSVP=TRUE;CN=A Very Long Display Name That Forces The"
+            "\r\n  Line To Fold;PARTSTAT=NEEDS-ACTION:mailto:jim@hi-team.net\r\n"
+            "END:VEVENT\r\nEND:VCALENDAR\r\n"
+        )
+        out = CalDAVClient._update_partstat(ical, "jim@hi-team.net", "ACCEPTED")
+        assert "PARTSTAT=ACCEPTED" in out
+        assert "PARTSTAT=NEEDS-ACTION" not in out
+        # No orphan continuation lines remain
+        assert not any(
+            line.startswith(" ") or line.startswith("\t")
+            for line in out.split("\n")
+        )
+
+    def test_partstat_param_on_continuation_line_rewritten(self):
+        """PARTSTAT itself on the folded segment must be rewritten, not
+        orphaned next to a rewritten first line."""
+        ical = (
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:fold-rsvp2\r\n"
+            "ATTENDEE;RSVP=TRUE;CN=Someone\r\n ;PARTSTAT=TENTATIVE"
+            ":mailto:jim@hi-team.net\r\n"
+            "END:VEVENT\r\nEND:VCALENDAR\r\n"
+        )
+        out = CalDAVClient._update_partstat(ical, "jim@hi-team.net", "DECLINED")
+        assert "PARTSTAT=DECLINED" in out
+        assert "PARTSTAT=TENTATIVE" not in out
+
+    def test_unfolded_input_unchanged_behavior(self):
+        """Regression guard: plain unfolded ATTENDEE keeps working exactly
+        as before the unfold step."""
+        ical = (
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:plain\r\n"
+            "ATTENDEE;RSVP=TRUE;PARTSTAT=NEEDS-ACTION:mailto:jim@hi-team.net\r\n"
+            "END:VEVENT\r\nEND:VCALENDAR\r\n"
+        )
+        out = CalDAVClient._update_partstat(ical, "jim@hi-team.net", "ACCEPTED")
+        assert "PARTSTAT=ACCEPTED" in out
+
+    def test_no_match_still_raises(self):
+        """Fail-loud contract preserved: unknown attendee raises."""
+        import pytest
+
+        ical = (
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:nomatch\r\n"
+            "ATTENDEE;RSVP=TRUE:mailto:someone-else@example.com\r\n"
+            "END:VEVENT\r\nEND:VCALENDAR\r\n"
+        )
+        with pytest.raises(ValueError, match="no ATTENDEE line matches"):
+            CalDAVClient._update_partstat(ical, "jim@hi-team.net", "ACCEPTED")

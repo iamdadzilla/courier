@@ -664,12 +664,14 @@ END:VCALENDAR"""
 
         Raises ``ValueError`` if no ATTENDEE line references ``email``.
 
-        Limitation: does not unfold RFC 5545 §3.1 long-line continuations.
-        If a real payload in the wild contains folded ATTENDEE lines we'll
-        handle it then — better to fail loudly than paper over it.
+        Folded lines (RFC 5545 §3.1) are unfolded first — same fix as
+        bug #45's ``_apply_update_to_ical``. Without it, a folded ATTENDEE
+        whose ``mailto:`` lands on the continuation line never matches and
+        the RSVP fails with "no ATTENDEE line matches"; one folded
+        mid-parameter would orphan its continuation on rewrite.
         """
         mailto_token = f"mailto:{email.lower()}"
-        lines = ical_text.split("\n")
+        lines = CalDAVClient._unfold_ical_lines(ical_text)
         matched = False
         for i, line in enumerate(lines):
             # iCal lines use CRLF; preserve the trailing \r if present
