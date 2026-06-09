@@ -5,6 +5,27 @@ All notable changes to Courier are documented here. Format loosely based on
 
 ## [Unreleased]
 
+### Added
+
+- **`courier_status` reports `version`** — the running build's
+  `courier.__version__`, so "is the new release live in my MCP runtime?"
+  is answerable without guesswork after upgrades.
+
+### Fixed
+
+- **`courier_status` now performs a live probe.** Closes #37. The handler
+  used to read the lazy connection singletons, so a cold-started server
+  answered `jmap_connected: false, caldav_connected: false` until some
+  other tool happened to connect. It now attempts both connections and
+  reports the result; backend failures are swallowed into `false` flags
+  (reporting liveness is this tool's one job — same contract as the
+  library's `Client.status()`).
+- **`_update_partstat` unfolds RFC 5545 §3.1 line continuations** — the
+  #46 follow-up, same bug class in the RSVP path. Before the fix, a
+  folded ATTENDEE line whose `mailto:` landed on the continuation never
+  matched and the RSVP raised "no ATTENDEE line matches"; a fold
+  mid-parameter would have orphaned its continuation on rewrite.
+
 ## [0.6.0] — 2026-05-29
 
 **Joan/Don gaps shipped.** All five capability gaps surfaced from the
