@@ -96,7 +96,8 @@ class StateStore:
     ) -> None:
         """Update the watermark for a mailbox."""
         self._conn.execute(
-            """INSERT INTO watermarks (account_id, mailbox_id, last_seen_date, last_seen_email_id, updated_at)
+            """INSERT INTO watermarks
+            (account_id, mailbox_id, last_seen_date, last_seen_email_id, updated_at)
             VALUES (?, ?, ?, ?, ?)
             ON CONFLICT (account_id, mailbox_id) DO UPDATE SET
                 last_seen_date = excluded.last_seen_date,
@@ -114,7 +115,8 @@ class StateStore:
     ) -> None:
         """Store triage classification for an email."""
         self._conn.execute(
-            """INSERT INTO triage (account_id, email_id, classification, confidence, reason, created_at)
+            """INSERT INTO triage
+            (account_id, email_id, classification, confidence, reason, created_at)
             VALUES (?, ?, ?, ?, ?, ?)
             ON CONFLICT (account_id, email_id) DO UPDATE SET
                 classification = excluded.classification,
@@ -139,7 +141,8 @@ class StateStore:
         """Get all classified emails, optionally filtered by classification."""
         if classification:
             rows = self._conn.execute(
-                "SELECT * FROM triage WHERE account_id = ? AND classification = ? ORDER BY created_at DESC",
+                "SELECT * FROM triage WHERE account_id = ? AND classification = ? "
+                "ORDER BY created_at DESC",
                 (account_id, classification),
             ).fetchall()
         else:
@@ -159,7 +162,8 @@ class StateStore:
         now = self._now()
         self._conn.execute(
             """INSERT INTO contact_signals
-            (account_id, email_address, total_received, total_sent, last_received, last_sent, updated_at)
+            (account_id, email_address, total_received, total_sent,
+             last_received, last_sent, updated_at)
             VALUES (?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (account_id, email_address) DO UPDATE SET
                 total_received = contact_signals.total_received + ?,
@@ -210,7 +214,8 @@ class StateStore:
         """Set a session state value."""
         self._conn.execute(
             """INSERT INTO session_state (key, value, updated_at) VALUES (?, ?, ?)
-            ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at""",
+            ON CONFLICT (key) DO UPDATE
+            SET value = excluded.value, updated_at = excluded.updated_at""",
             (key, json.dumps(value), self._now()),
         )
         self._conn.commit()

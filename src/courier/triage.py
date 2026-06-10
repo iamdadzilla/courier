@@ -11,9 +11,13 @@ from .state import StateStore
 from .triage_rules import (
     TriageResult,
     TriageRuleset,
-    classify_batch as _classify_batch,
-    classify_email as _classify_email,
     load_rules,
+)
+from .triage_rules import (
+    classify_batch as _classify_batch,
+)
+from .triage_rules import (
+    classify_email as _classify_email,
 )
 
 # Re-export classification constants for backward compatibility

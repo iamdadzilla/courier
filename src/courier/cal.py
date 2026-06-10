@@ -12,7 +12,6 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 import caldav
-from caldav.elements import dav
 
 from .config import AccountConfig
 
@@ -162,7 +161,9 @@ class CalDAVClient:
             '<d:prop><d:resourcetype/><d:displayname/></d:prop>'
             '</d:propfind>'
         )
-        response = self._client.request(home_url, method="PROPFIND", body=body, headers={"Depth": "1"})
+        response = self._client.request(
+            home_url, method="PROPFIND", body=body, headers={"Depth": "1"}
+        )
 
         if response.status >= 400:
             raise ConnectionError(
@@ -610,8 +611,8 @@ class CalDAVClient:
 
         if is_all_day:
             # Coerce to date if datetime was passed
-            start_date = start if isinstance(start, date) and not isinstance(start, datetime) else start.date() if isinstance(start, datetime) else start
-            end_date = end if isinstance(end, date) and not isinstance(end, datetime) else end.date() if isinstance(end, datetime) else end
+            start_date = start.date() if isinstance(start, datetime) else start
+            end_date = end.date() if isinstance(end, datetime) else end
             # RFC 5545: DTEND is exclusive — a 1-day event on May 5 needs
             # DTEND:20260506. If start == end, bump end by 1 day.
             if end_date <= start_date:

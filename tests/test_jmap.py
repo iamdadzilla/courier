@@ -6,9 +6,8 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from courier.jmap import Attachment, Contact, Draft, Email, JMAPClient, JMAPSession
+from courier.jmap import Attachment, Contact, Draft, JMAPClient, JMAPSession
 from tests.conftest import make_email
-
 
 # ── _normalize_utcdate ──────────────────────────────────────────────────────
 
@@ -151,7 +150,10 @@ class TestEmailSummary:
 
     def test_summary_keys(self):
         s = make_email().summary()
-        expected = {"id", "thread_id", "from", "to", "subject", "date", "body", "unread", "flagged", "has_attachment", "attachments"}
+        expected = {
+            "id", "thread_id", "from", "to", "subject", "date", "body",
+            "unread", "flagged", "has_attachment", "attachments",
+        }
         assert set(s.keys()) == expected
 
     # v0.5.1: body omission + default-snippet size ────────────────────────

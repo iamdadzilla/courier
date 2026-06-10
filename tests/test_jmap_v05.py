@@ -9,7 +9,6 @@ import pytest
 
 from courier.jmap import JMAPClient
 
-
 # ── _strip_to_text (HTML → plain fallback) ────────────────────────────
 
 
@@ -73,7 +72,9 @@ class TestStripToText:
         ]
         for inp, expected_fragment in cases:
             out = JMAPClient._strip_to_text(inp)
-            assert expected_fragment in out, f"{inp!r} → {out!r}; expected to contain {expected_fragment!r}"
+            assert expected_fragment in out, (
+                f"{inp!r} → {out!r}; expected to contain {expected_fragment!r}"
+            )
 
     def test_collapses_triple_newlines(self):
         """No more than two consecutive newlines (single blank line)."""

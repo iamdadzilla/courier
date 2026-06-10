@@ -10,7 +10,6 @@ import pytest
 from courier.cal import CalDAVClient, Event
 from courier.config import AccountConfig
 
-
 # ── Event dataclass ─────────────────────────────────────────────────────────
 
 
@@ -120,8 +119,9 @@ class TestTimezoneLocalization:
 
     def test_free_busy_localizes_output(self):
         """free_busy should return times in local timezone."""
-        ct = ZoneInfo("America/Chicago")
-        acct = AccountConfig(account_id="x", provider="fastmail", api_token="x", timezone="America/Chicago")
+        acct = AccountConfig(
+            account_id="x", provider="fastmail", api_token="x", timezone="America/Chicago"
+        )
         c = CalDAVClient(acct)
         c.get_events = lambda start=None, end=None, **kw: []
         start = datetime(2026, 4, 14, 13, 0, tzinfo=timezone.utc)  # 8 AM CDT
@@ -360,7 +360,6 @@ class TestAllDayIcalGeneration:
         """date (not datetime) inputs should trigger all-day path."""
         from datetime import date as dt_date
         start = dt_date(2026, 5, 5)
-        end = dt_date(2026, 5, 5)
         # Verify: date, not datetime
         assert isinstance(start, dt_date) and not isinstance(start, datetime)
 
@@ -380,6 +379,8 @@ class TestAllDayIcalGeneration:
         start = dt_date(2026, 5, 5)
         end = dt_date(2026, 5, 8)
         # end > start, so no bump
+        if end <= start:
+            end = start + timedelta(days=1)
         assert end == dt_date(2026, 5, 8)
 
     def test_value_date_format(self):

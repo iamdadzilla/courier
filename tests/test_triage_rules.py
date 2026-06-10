@@ -6,10 +6,9 @@ import pytest
 import yaml
 
 from courier.triage_rules import (
-    TriageResult,
+    SenderOverride,
     TriageRule,
     TriageRuleset,
-    SenderOverride,
     _parse_rules,
     classify_batch,
     classify_email,
@@ -555,8 +554,6 @@ class TestDefaultRulesIntegration:
 
     def test_flagged_email(self):
         ruleset = load_rules()
-        e = make_email(is_flagged=True, body_text="Nothing special.",
-                       in_reply_to=None)
         # Need to make sure no other rule catches it first
         e2 = make_email(
             from_address="someone@company.com",

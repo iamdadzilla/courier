@@ -7,10 +7,7 @@ from __future__ import annotations
 
 from textwrap import dedent
 
-import pytest
-
 from courier import roadmap
-
 
 # ── load_planned ─────────────────────────────────────────────────────
 
@@ -249,7 +246,6 @@ class TestRenderMarkdown:
         )
         # calendar_update should appear once in the Shipped section, not in the Planned release.
         shipped_idx = out.find("Shipped")
-        planned_idx = out.find("Planned")
         calendar_update_first = out.find("calendar_update")
         assert shipped_idx < calendar_update_first
         # Not asserting Planned section excludes it; the soft test is that it's
@@ -270,4 +266,5 @@ class TestRenderMarkdown:
                 timestamp="2026-04-21 15:00 UTC",
             )
             drift = [x for x in w if "ghost_tool" in str(x.message)]
-            assert drift, f"Expected drift warning for ghost_tool; got: {[str(x.message) for x in w]}"
+            msgs = [str(x.message) for x in w]
+            assert drift, f"Expected drift warning for ghost_tool; got: {msgs}"

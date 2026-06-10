@@ -61,8 +61,9 @@ def test_normalize_utcdate_converts_plus_zero_with_microseconds():
 
 
 def test_normalize_utcdate_rejects_non_utc_offset():
-    from courier.jmap import JMAPClient
     import pytest
+
+    from courier.jmap import JMAPClient
     with pytest.raises(ValueError, match="must be UTC"):
         JMAPClient._normalize_utcdate("2026-04-17T18:16:23-05:00")
 
