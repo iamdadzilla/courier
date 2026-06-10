@@ -7,6 +7,34 @@ All notable changes to Courier are documented here. Format loosely based on
 
 ### Added
 
+- **Send-from-identity** — closes #47. `from` parameter (a verified
+  identity address, e.g. `"claude@hi-team.net"`) on all four write tools:
+  `email_send`, `email_reply`, `email_forward`, `email_draft`. Sets BOTH
+  the From header and the `EmailSubmission` identityId (they must agree
+  or Fastmail rewrites the sender). Unknown addresses error loudly,
+  naming the valid identities — never a silent fallback to the primary.
+
+- **`list_identities`** — new tool returning the account's verified
+  sending identities (`{id, name, email}`), JMAP `Identity/get`
+  (RFC 8621 §6.1), cached per server lifetime.
+
+- **Reply-from-alias defaulting** — when `email_reply` is called without
+  `from` and the original was addressed (to/cc) to exactly one of the
+  account's identities, the reply goes out as that identity: mail TO
+  `claude@hi-team.net` gets answered FROM `claude@hi-team.net`. Zero or
+  multiple matches → account default. Explicit `from` always wins. Write
+  responses now include the `from` actually used.
+
+### Why this exists
+
+Joan signs letters with the right letterhead. Before #47, every Courier
+send wore the primary identity; Claude-voiced correspondence (the
+Richard↔Claude channel) had to route around Courier via the remote
+Fastmail MCP — which is also the dependency that produced the
+2026-06-10 `mcp_session_terminated` failure. With #47, the Fastmail MCP's
+last daily-path specialty moves into the mailroom, enabling the
+"disconnect Fastmail MCP, run everything through Courier" test.
+
 - **`courier_status` reports `version`** — the running build's
   `courier.__version__`, so "is the new release live in my MCP runtime?"
   is answerable without guesswork after upgrades.

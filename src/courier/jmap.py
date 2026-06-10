@@ -483,6 +483,9 @@ class JMAPClient:
     def __init__(self, account: AccountConfig):
         self.account = account
         self.session: JMAPSession | None = None
+        # Identity cache (closes #47) — identities change rarely; one
+        # Identity/get per client lifetime.
+        self._identities: list[dict[str, Any]] | None = None
         self._client = httpx.AsyncClient(
             headers={
                 "Authorization": f"Bearer {account.api_token}",
@@ -1588,6 +1591,7 @@ class JMAPClient:
         attachment_paths: list[str] | None = None,
         attachments: list[dict[str, Any]] | None = None,
         content_type: str = "text/plain",
+        from_addr: str | None = None,
     ) -> str:
         """Create and send an email. Returns the sent email ID.
 
@@ -1595,6 +1599,11 @@ class JMAPClient:
         attachments: list of pre-uploaded blob dicts (bypasses upload).
         content_type (v0.5.2): ``"text/plain"`` (default) or ``"text/html"``
         for multipart/alternative with auto-generated plain fallback.
+        from_addr (#47): send as a verified identity (e.g.
+        ``"claude@hi-team.net"``). Sets BOTH the From header and the
+        EmailSubmission identityId. None → account default. Unknown
+        address raises (no silent fallback). Explicit ``identity_id``
+        takes precedence over ``from_addr`` resolution if both given.
         """
         import mimetypes
         import os
@@ -1615,17 +1624,24 @@ class JMAPClient:
                     "disposition": "attachment",
                 })
 
+        # Resolve sender identity (#47): from_addr → Identity. The From
+        # header on the Email and the identityId on the submission MUST
+        # agree, or Fastmail rewrites/rejects the sender.
+        sender = await self._resolve_identity(from_addr)
+        if not identity_id:
+            identity_id = sender["id"]
+        sender_header: dict[str, str] = {"email": sender["email"]}
+        if sender.get("name"):
+            sender_header["name"] = sender["name"]
+
         # Create the email in drafts first
         draft_id = await self.create_draft(
             to=to, subject=subject, body=body,
             cc=cc, in_reply_to=in_reply_to, references=references,
+            from_addr=sender_header,
             attachments=resolved_attachments or None,
             content_type=content_type,
         )
-
-        # Get identity for sending
-        if not identity_id:
-            identity_id = await self._get_default_identity()
 
         # Resolve mailbox IDs for the atomic post-submission move. Per
         # RFC 8621 §7.3, onSuccessUpdateEmail patches the Email as part of
@@ -1667,6 +1683,7 @@ class JMAPClient:
         include_quote: bool = False,
         cc: list[dict[str, str]] | None = None,
         content_type: str = "text/plain",
+        from_addr: str | None = None,
     ) -> dict[str, str]:
         """Reply to an email (threaded). Returns {id, status}.
 
@@ -1678,8 +1695,35 @@ class JMAPClient:
         ``include_quote=True``, the quoted-original block is rendered as
         ``> ``-prefixed lines (plain) or ``<blockquote><pre>…</pre>
         </blockquote>`` with HTML-escaped body (html).
+
+        from_addr (#47): reply as a verified identity. Explicit value wins.
+        When omitted, **reply-from-alias defaulting** applies: if the
+        original was addressed (to/cc) to exactly one of the account's
+        identities, the reply goes out as that identity — mail sent TO
+        ``claude@hi-team.net`` gets answered FROM ``claude@hi-team.net``.
+        Zero or multiple identity matches → the account default.
         """
         original = await self.get_email(email_id)
+
+        # Reply-from-alias defaulting (#47)
+        if from_addr is None:
+            identities = await self.list_identities()
+            by_email = {
+                i["email"].lower(): i for i in identities if i.get("email")
+            }
+            recipient_matches = {
+                by_email[a.lower()]["email"]
+                for a in (original.to + original.cc)
+                if a.lower() in by_email
+            }
+            if len(recipient_matches) == 1:
+                from_addr = next(iter(recipient_matches))
+
+        sender = await self._resolve_identity(from_addr)
+        sender_header: dict[str, str] = {"email": sender["email"]}
+        if sender.get("name"):
+            sender_header["name"] = sender["name"]
+
         composed = self._build_reply_headers(
             original, body=body, cc=cc,
             include_quote=include_quote, content_type=content_type,
@@ -1693,8 +1737,9 @@ class JMAPClient:
                 in_reply_to=composed["in_reply_to"],
                 references=composed["references"],
                 content_type=content_type,
+                from_addr=sender["email"],
             )
-            return {"id": new_id, "status": "sent"}
+            return {"id": new_id, "status": "sent", "from": sender["email"]}
         else:
             draft_id = await self.create_draft(
                 to=composed["to"],
@@ -1703,9 +1748,10 @@ class JMAPClient:
                 cc=composed["cc"],
                 in_reply_to=composed["in_reply_to"],
                 references=composed["references"],
+                from_addr=sender_header,
                 content_type=content_type,
             )
-            return {"id": draft_id, "status": "draft"}
+            return {"id": draft_id, "status": "draft", "from": sender["email"]}
 
     async def forward(
         self,
@@ -1716,6 +1762,7 @@ class JMAPClient:
         send: bool = False,
         cc: list[str] | None = None,
         content_type: str = "text/plain",
+        from_addr: str | None = None,
     ) -> dict[str, str]:
         """Forward an email, optionally re-attaching the original as .eml.
 
@@ -1756,6 +1803,12 @@ class JMAPClient:
                 "disposition": "attachment",
             }]
 
+        # Resolve sender (#47) — explicit from_addr or account default.
+        sender = await self._resolve_identity(from_addr)
+        sender_header: dict[str, str] = {"email": sender["email"]}
+        if sender.get("name"):
+            sender_header["name"] = sender["name"]
+
         if send:
             new_id = await self.send_email(
                 to=headers["to"],
@@ -1765,8 +1818,9 @@ class JMAPClient:
                 references=headers["references"],
                 attachments=attachments,
                 content_type=content_type,
+                from_addr=sender["email"],
             )
-            return {"id": new_id, "status": "sent"}
+            return {"id": new_id, "status": "sent", "from": sender["email"]}
         else:
             draft_id = await self.create_draft(
                 to=headers["to"],
@@ -1774,10 +1828,11 @@ class JMAPClient:
                 body=body,
                 cc=headers["cc"],
                 references=headers["references"],
+                from_addr=sender_header,
                 attachments=attachments,
                 content_type=content_type,
             )
-            return {"id": draft_id, "status": "draft"}
+            return {"id": draft_id, "status": "draft", "from": sender["email"]}
 
     # ── Blob (attachment) operations ────────────────────────────────
 
@@ -1816,15 +1871,51 @@ class JMAPClient:
         resp.raise_for_status()
         return resp.json()
 
-    async def _get_default_identity(self) -> str:
-        """Get the default sending identity."""
-        responses = await self._call([
-            ["Identity/get", {"accountId": self.session.account_id}, "0"],
-        ])
-        identities = responses[0][1].get("list", [])
+    async def list_identities(self) -> list[dict[str, Any]]:
+        """List the account's verified sending identities (closes #47).
+
+        JMAP ``Identity/get`` (RFC 8621 §6.1). Cached per client lifetime —
+        identities change rarely. Each entry: ``{id, name, email, mayDelete}``.
+        """
+        if self._identities is None:
+            responses = await self._call([
+                ["Identity/get", {"accountId": self.session.account_id}, "0"],
+            ])
+            self._identities = responses[0][1].get("list", [])
+        return self._identities
+
+    async def _resolve_identity(
+        self, from_addr: str | None = None
+    ) -> dict[str, Any]:
+        """Resolve a sender address to its Identity object (closes #47).
+
+        ``from_addr=None`` → the default identity (first in the account's
+        list — preserves pre-#47 behavior). An address → case-insensitive
+        match against identity emails. Unknown address → loud ``ValueError``
+        naming the valid identities; never a silent fallback to the primary
+        (sending as the wrong person is a trust failure, not a convenience).
+        """
+        identities = await self.list_identities()
         if not identities:
             raise ValueError("No sending identities configured")
-        return identities[0]["id"]
+        if not from_addr:
+            return identities[0]
+        wanted = from_addr.strip().lower()
+        for ident in identities:
+            if ident.get("email", "").lower() == wanted:
+                return ident
+        valid = ", ".join(i.get("email", "?") for i in identities)
+        raise ValueError(
+            f"No sending identity for {from_addr!r}. "
+            f"Verified identities on this account: {valid}. "
+            "Add the identity in Fastmail Settings → Sending identities first."
+        )
+
+    async def _get_default_identity(self) -> str:
+        """Get the default sending identity's id (pre-#47 helper, kept for
+        backward compatibility — new code should use ``_resolve_identity``)."""
+        ident = await self._resolve_identity(None)
+        return ident["id"]
 
     async def close(self) -> None:
         """Close the HTTP client."""

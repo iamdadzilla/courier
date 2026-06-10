@@ -438,6 +438,13 @@ TOOLS = [
                         "alternative with an auto-generated plain-text fallback."
                     ),
                 },
+                "from": {
+                    "type": "string",
+                    "description": (
+                        "Forward as this verified identity (e.g. "
+                        "'claude@hi-team.net'). Omit for the account default."
+                    ),
+                },
             },
             "required": ["email_id", "to", "body"],
         },
@@ -535,6 +542,14 @@ TOOLS = [
                         "alternative with an auto-generated plain-text fallback."
                     ),
                 },
+                "from": {
+                    "type": "string",
+                    "description": (
+                        "Send as this verified identity (e.g. 'claude@hi-team.net'). "
+                        "Omit for the account default. Unknown addresses error "
+                        "loudly — use list_identities to discover valid senders."
+                    ),
+                },
             },
             "required": ["to", "subject", "body"],
         },
@@ -567,9 +582,28 @@ TOOLS = [
                         "alternative with an auto-generated plain-text fallback."
                     ),
                 },
+                "from": {
+                    "type": "string",
+                    "description": (
+                        "Send as this verified identity (e.g. 'claude@hi-team.net'). "
+                        "Sets both the From header and the submission identity. "
+                        "Omit for the account default. Unknown addresses error "
+                        "loudly — use list_identities to discover valid senders."
+                    ),
+                },
             },
             "required": ["to", "subject", "body"],
         },
+    ),
+    Tool(
+        name="list_identities",
+        description=(
+            "List the account's verified sending identities (id, name, email). "
+            "Any of these can be used as the `from` on email_send / email_reply / "
+            "email_forward / email_draft. Identities are managed in Fastmail "
+            "Settings → Sending identities."
+        ),
+        inputSchema={"type": "object", "properties": {}},
     ),
     Tool(
         name="email_attachments",
@@ -901,6 +935,16 @@ TOOLS = [
                         },
                     },
                 },
+                "from": {
+                    "type": "string",
+                    "description": (
+                        "Reply as this verified identity (e.g. 'claude@hi-team.net'). "
+                        "Omit for smart defaulting: mail addressed to exactly one "
+                        "of your identities gets answered from that identity "
+                        "(to: claude@ → from: claude@); otherwise the account "
+                        "default. The response includes the `from` actually used."
+                    ),
+                },
             },
             "required": ["email_id", "body"],
         },
@@ -1095,6 +1139,7 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
                 include_original=arguments.get("include_original", True),
                 send=arguments.get("send", False),
                 content_type=arguments.get("content_type", "text/plain"),
+                from_addr=arguments.get("from"),
             )
             return _text(result)
 
@@ -1135,14 +1180,24 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
 
         elif name == "email_draft":
             jmap = await _get_jmap()
+            # Resolve `from` (#47) to a header dict; None keeps Fastmail's
+            # default-From behavior for drafts.
+            from_header = None
+            if arguments.get("from"):
+                sender = await jmap._resolve_identity(arguments["from"])
+                from_header = {"email": sender["email"]}
+                if sender.get("name"):
+                    from_header["name"] = sender["name"]
             draft_id = await jmap.create_draft(
                 to=arguments["to"],
                 subject=arguments["subject"],
                 body=arguments["body"],
                 cc=arguments.get("cc"),
+                from_addr=from_header,
                 content_type=arguments.get("content_type", "text/plain"),
             )
-            return _text({"draft_id": draft_id, "status": "draft created"})
+            return _text({"draft_id": draft_id, "status": "draft created",
+                          **({"from": from_header["email"]} if from_header else {})})
 
         elif name == "email_send":
             jmap = await _get_jmap()
@@ -1153,8 +1208,18 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
                 cc=arguments.get("cc"),
                 attachment_paths=arguments.get("attachment_paths"),
                 content_type=arguments.get("content_type", "text/plain"),
+                from_addr=arguments.get("from"),
             )
-            return _text({"email_id": email_id, "status": "sent"})
+            return _text({"email_id": email_id, "status": "sent",
+                          **({"from": arguments["from"]} if arguments.get("from") else {})})
+
+        elif name == "list_identities":
+            jmap = await _get_jmap()
+            identities = await jmap.list_identities()
+            return _text([
+                {"id": i.get("id"), "name": i.get("name", ""), "email": i.get("email")}
+                for i in identities
+            ])
 
         elif name == "email_attachments":
             jmap = await _get_jmap()
@@ -1337,6 +1402,7 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
                 include_quote=arguments.get("include_quote", False),
                 cc=arguments.get("cc"),
                 content_type=arguments.get("content_type", "text/plain"),
+                from_addr=arguments.get("from"),
             ))
 
         # ── Contacts (Phase 1 — closes #40) ──────────────────────
