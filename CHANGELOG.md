@@ -5,6 +5,34 @@ All notable changes to Courier are documented here. Format loosely based on
 
 ## [Unreleased]
 
+## [0.8.0] — 2026-06-10
+
+**The mailroom completes.** Contact write (closes #51) + real calendar
+invitations (closes #48) — the Courier-only test's first hit gap and the
+capability that kept Fantastical alive, shipped the same day they were
+demanded.
+
+### Added
+
+- **`contact_create` / `contact_update`** — closes #51, the first gap
+  actually hit during the Courier-only test. JSContact cards via
+  `ContactCard/set` (RFC 9610) into the default address book.
+  Replace-vs-append semantics documented: name/organization/title/notes
+  REPLACE wholesale; add_emails/add_phones APPEND (read-modify-write).
+  Server rejections raise with the server's reason.
+
+- **iTIP REQUEST invitations on `calendar_create`** — closes #48.
+  Probe-verified (2026-06-10): Fastmail sends nothing on CalDAV
+  attendee-event writes, and pre-0.8.0 events stored ATTENDEE with no
+  ORGANIZER at all. Now: `create_event` writes ORGANIZER +
+  PARTSTAT=NEEDS-ACTION; `calendar_create(attendees=…)` emails each
+  attendee a real `METHOD:REQUEST` invitation (accept/decline buttons in
+  their client) unless `notify_attendees=false` (silent hold). The
+  calendar write is authoritative — invitation failures surface in
+  `notify_status`, never as errors. Follow-ups tracked in #48: REQUEST
+  on attendee updates (SEQUENCE bump), CANCEL on delete.
+
+
 ## [0.7.0] — 2026-06-10
 
 **Identity release.** Send-from-identity (closes #47) plus the previously
