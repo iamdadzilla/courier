@@ -212,6 +212,25 @@ class CalDAVClient:
         # String fallback
         return datetime.fromisoformat(str(dt)).astimezone(timezone.utc)
 
+    def _to_utc_input(self, value: datetime) -> datetime:
+        """Normalize a USER-SUPPLIED datetime to aware UTC (closes #53).
+
+        - Offset-bearing (``10:30-05:00``) → honored: converted to the same
+          instant in UTC. The pre-fix behavior stamped ``Z`` onto the wall
+          clock via raw ``strftime``, silently shifting events by the
+          offset (the bug that booked a 10:30 meeting at 05:30 — and since
+          v0.8.0 would have emailed the wrong time to invitees).
+        - Naive (``10:30``) → interpreted as the account's local timezone
+          (``self.local_tz``), then converted. Callers who mean UTC say so
+          with ``Z`` or ``+00:00``.
+
+        Distinct from ``_normalize_dt``, which parses SERVER data where
+        naive/floating times conventionally mean UTC.
+        """
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=self.local_tz)
+        return value.astimezone(timezone.utc)
+
     def _parse_event(self, vevent: Any, calendar_name: str = "") -> Event:
         """Parse a vEvent into our optimized representation."""
         comp = vevent.vobject_instance.vevent
@@ -283,8 +302,15 @@ class CalDAVClient:
         if end is None:
             end = self._normalize_dt(start) + timedelta(days=7)
 
-        start = self._normalize_dt(start)
-        end = self._normalize_dt(end)
+        # #53: range bounds are user input — honor offsets, naive = local.
+        start = (
+            self._to_utc_input(start) if isinstance(start, datetime)
+            else self._normalize_dt(start)
+        )
+        end = (
+            self._to_utc_input(end) if isinstance(end, datetime)
+            else self._normalize_dt(end)
+        )
 
         calendars = self._calendars
         if calendar_name:
@@ -593,11 +619,15 @@ class CalDAVClient:
             dt_start_line = f"DTSTART;VALUE=DATE:{start_date.strftime('%Y%m%d')}"
             dt_end_line = f"DTEND;VALUE=DATE:{end_date.strftime('%Y%m%d')}"
         else:
-            # Timed event — ensure datetime, normalize to UTC
+            # Timed event — ensure datetime, normalize to UTC (#53: honor
+            # offsets, interpret naive as account-local; never stamp Z on
+            # a wall clock).
             if isinstance(start, date) and not isinstance(start, datetime):
                 start = datetime(start.year, start.month, start.day, tzinfo=timezone.utc)
             if isinstance(end, date) and not isinstance(end, datetime):
                 end = datetime(end.year, end.month, end.day, tzinfo=timezone.utc)
+            start = self._to_utc_input(start)
+            end = self._to_utc_input(end)
             dt_start_line = f"DTSTART:{start.strftime('%Y%m%dT%H%M%SZ')}"
             dt_end_line = f"DTEND:{end.strftime('%Y%m%dT%H%M%SZ')}"
 
@@ -997,6 +1027,43 @@ END:VCALENDAR"""
         refetched = target_cal.event_by_uid(uid)
         return self._parse_event(refetched, target_cal.name)
 
+    def search_events(
+        self,
+        query: str,
+        start: datetime | date | None = None,
+        end: datetime | date | None = None,
+        calendar_name: str | None = None,
+        limit: int = 20,
+    ) -> list[Event]:
+        """Text search across events (closes #49).
+
+        Case-insensitive substring match over summary, location, and
+        description, scanned client-side over a bounded window — default
+        **30 days back to 365 days ahead** — using the existing range
+        read (recurrence-expanded, TZ-normalized). A year of a personal
+        calendar is a few hundred events; client-side scan beats relying
+        on Fastmail's CalDAV ``text-match`` quirks.
+
+        Results sorted by start time. Empty result → ``[]``.
+        """
+        now = datetime.now(timezone.utc)
+        if start is None:
+            start = now - timedelta(days=30)
+        if end is None:
+            end = now + timedelta(days=365)
+        needle = query.strip().lower()
+        if not needle:
+            raise ValueError("calendar search query must be non-empty")
+        events = self.get_events(
+            start=start, end=end, calendar_name=calendar_name,
+        )
+        hits = [
+            e for e in events
+            if needle in f"{e.summary}\n{e.location}\n{e.description}".lower()
+        ]
+        hits.sort(key=lambda e: e.start)
+        return hits[:limit]
+
     def update_event(self, uid: str, **fields: Any) -> Event:
         """Update fields on an existing event. Returns the refetched Event.
 
@@ -1022,6 +1089,12 @@ END:VCALENDAR"""
                 UserWarning,
                 stacklevel=2,
             )
+
+        # #53: normalize user-supplied start/end before they reach the
+        # static formatter (same offset/naive semantics as create_event).
+        for key in ("start", "end"):
+            if key in fields and isinstance(fields[key], datetime):
+                fields[key] = self._to_utc_input(fields[key])
 
         new_ical = self._apply_update_to_ical(event.data, **fields)
         event.data = new_ical
