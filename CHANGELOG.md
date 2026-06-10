@@ -5,6 +5,26 @@ All notable changes to Courier are documented here. Format loosely based on
 
 ## [Unreleased]
 
+## [0.8.1] — 2026-06-10
+
+**Calendar trustworthy end-to-end.** Input timezones are now honored — urgent
+since v0.8.0, when a mis-stamped time stopped being a private inconvenience
+and started being emailed to invitees.
+
+### Fixed
+- **Input datetimes land at the right instant** (closes #53). Offset-bearing
+  ISO datetimes (e.g. `2026-06-10T10:30:00-05:00`) are converted to UTC via
+  `astimezone()`; naive datetimes are interpreted in the account's configured
+  timezone, not stamped as UTC wall-clock. Applied to `calendar_create`,
+  `calendar_update`, and the range bounds of `calendar_events`.
+
+### Added
+- **`calendar_search`** (closes #49): substring search across event summary,
+  location, and description. Default window is now−30d → now+365d; accepts
+  `after`/`before`/`calendar`/`limit`. The last Fastmail-MCP calendar
+  specialty Courier lacked — agent-side calendar work now needs nothing but
+  Courier (RRULE creation aside, which Chronos covers).
+
 ## [0.8.0] — 2026-06-10
 
 **The mailroom completes.** Contact write (closes #51) + real calendar
