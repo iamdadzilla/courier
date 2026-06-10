@@ -18,7 +18,7 @@ Courier takes a different approach: connect directly to the open protocols (JMAP
 - **Batch-first operations** — archive 15 emails in one call, not 15 separate requests
 - **Real scheduling, not just storage** — RSVPs send iTIP REPLY to the organizer; events with attendees send real invitations
 - **Identity-aware sending** — `from` on every write tool picks the matching Fastmail identity (alias) per call
-- **Contacts as a first-class surface** — lookup, search, create, and update (JMAP Contacts, RFC 9610/9553)
+- **Contacts as a first-class surface** — full CRUD: lookup, search, create, update, delete (JMAP Contacts, RFC 9610/9553)
 - **Sane timezone handling** — TZID normalization, recurrence expansion, and input datetimes that land at the right instant (offsets honored; naive = account-local)
 - **Composable** — higher-order operations like "find all emails from this person and summarize the thread"
 
@@ -98,6 +98,7 @@ Available tools:
 | `contact_search` | Search contacts by name / text |
 | `contact_create` | Create a contact (name, emails, phones, org, title, notes) |
 | `contact_update` | Update a contact — name/org/title/notes replace; emails/phones append |
+| `contact_delete` | Delete a contact — permanent; there is no trash can for contacts |
 
 ### Calendar
 

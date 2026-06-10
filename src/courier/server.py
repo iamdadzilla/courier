@@ -62,6 +62,8 @@ app = Server(
         "resolve a sender to a person before guessing.\n"
         "  • contact_create / contact_update for writes. Update semantics: "
         "name/org/title/notes REPLACE the field; add_emails/add_phones APPEND.\n"
+        "  • contact_delete is PERMANENT (no trash can for contacts) — "
+        "confirm before deleting anything you didn't just create.\n"
         "\n"
         "Calendar:\n"
         "  • Read: calendar_today / calendar_week / calendar_events; "
@@ -1212,6 +1214,23 @@ TOOLS = [
             "required": ["contact_id"],
         },
     ),
+    Tool(
+        name="contact_delete",
+        description=(
+            "PERMANENTLY delete a contact (id from contact_lookup/"
+            "contact_search). There is no trash can for contacts — unlike "
+            "email_trash, this is unrecoverable. Confirm with the user "
+            "before deleting anything you didn't just create. Returns the "
+            "deleted contact's name so the action can be reported."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "contact_id": {"type": "string"},
+            },
+            "required": ["contact_id"],
+        },
+    ),
     # Meta
     Tool(
         name="courier_status",
@@ -1688,6 +1707,10 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
                 notes=arguments.get("notes"),
             )
             return _text({"updated": True, **contact.summary_dict()})
+
+        elif name == "contact_delete":
+            jmap = await _get_jmap()
+            return _text(await jmap.delete_contact(arguments["contact_id"]))
 
         # ── Meta tools ───────────────────────────────────────────
         elif name == "courier_status":

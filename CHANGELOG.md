@@ -5,6 +5,20 @@ All notable changes to Courier are documented here. Format loosely based on
 
 ## [Unreleased]
 
+## [0.8.2] — 2026-06-10
+
+**Contact CRUD complete.**
+
+### Added
+- **`contact_delete`** (closes #59): permanently removes a contact via
+  ContactCard/set `destroy`. The card is fetched first, so a bad id fails
+  with a clean "not found" before anything is destroyed, and the response
+  names the deleted contact. The tool description warns the destroy is
+  PERMANENT — unlike `email_trash`, there is no trash can for contacts —
+  and tells agents to confirm before deleting anything they didn't just
+  create. Closes the loop that made `contact_create` awkward to test: you
+  can now try the write path and clean up after yourself.
+
 ## [0.8.1] — 2026-06-10
 
 **Calendar trustworthy end-to-end.** Input timezones are now honored — urgent
