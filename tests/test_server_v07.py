@@ -321,3 +321,194 @@ async def test_call_tool_email_draft_resolves_from():
     }
     payload = json.loads(result[0].text)
     assert payload["from"] == "claude@hi-team.net"
+
+
+# ---------------------------------------------------------------------------
+# contact_create / update_contact — closes #51
+# ---------------------------------------------------------------------------
+
+RAW_CARD = {
+    "id": "card-1", "uid": "u1",
+    "name": {"components": [{"kind": "given", "value": "Peg"},
+                            {"kind": "surname", "value": "Ruppert"}],
+             "isOrdered": True},
+    "emails": {"e0": {"address": "pruppert@advantageperformance.com"}},
+    "notes": {"n1": {"note": "Hi vault: [[peg-ruppert]]"}},
+}
+
+
+def _contacts_client() -> MagicMock:
+    client = MagicMock(spec=JMAPClient)
+    client.CONTACTS_CAPABILITY = JMAPClient.CONTACTS_CAPABILITY
+    client._require_contacts_account = lambda: "contacts-acct"
+    client._split_name = JMAPClient._split_name
+    client._default_addressbook_id = AsyncMock(return_value="ab-default")
+    client._get_card_raw = AsyncMock(return_value=RAW_CARD)
+    return client
+
+
+def test_split_name_two_tokens():
+    n = JMAPClient._split_name("Peg Ruppert")
+    assert n["full"] == "Peg Ruppert"
+    assert n["components"] == [
+        {"kind": "given", "value": "Peg"},
+        {"kind": "surname", "value": "Ruppert"},
+    ]
+
+
+def test_split_name_multiword_given():
+    n = JMAPClient._split_name("Mary Jo Steiner")
+    assert n["components"][0] == {"kind": "given", "value": "Mary Jo"}
+    assert n["components"][1] == {"kind": "surname", "value": "Steiner"}
+
+
+def test_split_name_single_token():
+    n = JMAPClient._split_name("Juanita")
+    assert n["components"] == [{"kind": "given", "value": "Juanita"}]
+    assert n["full"] == "Juanita"
+
+
+@pytest.mark.asyncio
+async def test_create_contact_card_shape():
+    client = _contacts_client()
+    client._call = AsyncMock(return_value=[
+        ["ContactCard/set", {"created": {"new": {"id": "card-1"}}}, "0"],
+    ])
+    await JMAPClient.create_contact(
+        client, name="Peg Ruppert",
+        emails=["pruppert@advantageperformance.com"],
+        phones=[{"number": "+1-555", "label": "work"}],
+        organization="APG", title="Partner",
+        notes="Hi vault: [[peg-ruppert]]",
+    )
+    card = client._call.await_args.args[0][0][1]["create"]["new"]
+    assert card["addressBookIds"] == {"ab-default": True}
+    assert card["kind"] == "individual"
+    assert card["name"]["full"] == "Peg Ruppert"
+    assert card["emails"] == {"e0": {"address": "pruppert@advantageperformance.com"}}
+    assert card["phones"] == {"p0": {"number": "+1-555", "label": "work"}}
+    assert card["organizations"] == {"o1": {"name": "APG"}}
+    assert card["titles"] == {"t1": {"name": "Partner"}}
+    assert card["notes"] == {"n1": {"note": "Hi vault: [[peg-ruppert]]"}}
+    # capability declared
+    assert client._call.await_args.kwargs["extra_using"] == [JMAPClient.CONTACTS_CAPABILITY]
+
+
+@pytest.mark.asyncio
+async def test_create_contact_failure_raises_with_server_reason():
+    client = _contacts_client()
+    client._call = AsyncMock(return_value=[
+        ["ContactCard/set", {"notCreated": {"new": {
+            "type": "invalidProperties", "description": "bad email"}}}, "0"],
+    ])
+    with pytest.raises(ValueError, match="invalidProperties"):
+        await JMAPClient.create_contact(client, name="X")
+
+
+@pytest.mark.asyncio
+async def test_update_contact_add_email_merges_existing():
+    """add_emails APPENDS — existing entries fetched and preserved."""
+    client = _contacts_client()
+    client._call = AsyncMock(return_value=[
+        ["ContactCard/set", {"updated": {"card-1": None}}, "0"],
+    ])
+    await JMAPClient.update_contact(
+        client, "card-1", add_emails=["peg@personal.example"],
+    )
+    patch = client._call.await_args.args[0][0][1]["update"]["card-1"]
+    assert patch["emails"]["e0"] == {"address": "pruppert@advantageperformance.com"}
+    assert patch["emails"]["e_new0"] == {"address": "peg@personal.example"}
+
+
+@pytest.mark.asyncio
+async def test_update_contact_notes_replace_wholesale():
+    client = _contacts_client()
+    client._call = AsyncMock(return_value=[
+        ["ContactCard/set", {"updated": {"card-1": None}}, "0"],
+    ])
+    await JMAPClient.update_contact(client, "card-1", notes="new note")
+    patch = client._call.await_args.args[0][0][1]["update"]["card-1"]
+    assert patch["notes"] == {"n1": {"note": "new note"}}
+    # No read-modify-write needed for replace-fields
+    client._get_card_raw.assert_not_awaited
+    # (refresh fetch happens after update; assert patch had no emails key)
+    assert "emails" not in patch
+
+
+@pytest.mark.asyncio
+async def test_update_contact_nothing_to_update_raises():
+    client = _contacts_client()
+    client._call = AsyncMock()
+    with pytest.raises(ValueError, match="nothing to update"):
+        await JMAPClient.update_contact(client, "card-1")
+    client._call.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_update_contact_server_rejection_raises():
+    client = _contacts_client()
+    client._call = AsyncMock(return_value=[
+        ["ContactCard/set", {"notUpdated": {"card-1": {
+            "type": "notFound", "description": ""}}}, "0"],
+    ])
+    with pytest.raises(ValueError, match="notFound"):
+        await JMAPClient.update_contact(client, "card-1", title="VP")
+
+
+def test_contact_write_tools_registered():
+    names = {t.name for t in TOOLS}
+    assert "contact_create" in names
+    assert "contact_update" in names
+    create = next(t for t in TOOLS if t.name == "contact_create")
+    assert create.inputSchema["required"] == ["name"]
+    update = next(t for t in TOOLS if t.name == "contact_update")
+    assert update.inputSchema["required"] == ["contact_id"]
+
+
+@pytest.mark.asyncio
+async def test_call_tool_contact_create_passes_through():
+    from courier.jmap import Contact
+    from courier.server import call_tool
+
+    mock_jmap = MagicMock()
+    mock_jmap.create_contact = AsyncMock(return_value=Contact(
+        id="card-9", full_name="Peg Ruppert",
+        emails=[{"address": "p@a.com", "label": ""}],
+    ))
+
+    async def fake_get_jmap():
+        return mock_jmap
+
+    with patch("courier.server._get_jmap", side_effect=fake_get_jmap):
+        result = await call_tool("contact_create", {
+            "name": "Peg Ruppert", "emails": ["p@a.com"],
+        })
+
+    assert mock_jmap.create_contact.await_args.kwargs["name"] == "Peg Ruppert"
+    payload = json.loads(result[0].text)
+    assert payload["created"] is True
+    assert payload["name"] == "Peg Ruppert"
+
+
+@pytest.mark.asyncio
+async def test_call_tool_contact_update_passes_through():
+    from courier.jmap import Contact
+    from courier.server import call_tool
+
+    mock_jmap = MagicMock()
+    mock_jmap.update_contact = AsyncMock(return_value=Contact(
+        id="card-1", full_name="Peg Ruppert", titles=["Partner"],
+    ))
+
+    async def fake_get_jmap():
+        return mock_jmap
+
+    with patch("courier.server._get_jmap", side_effect=fake_get_jmap):
+        result = await call_tool("contact_update", {
+            "contact_id": "card-1", "title": "Partner",
+        })
+
+    assert mock_jmap.update_contact.await_args.kwargs["title"] == "Partner"
+    payload = json.loads(result[0].text)
+    assert payload["updated"] is True
+    assert payload["title"] == "Partner"

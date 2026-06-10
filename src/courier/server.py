@@ -992,6 +992,70 @@ TOOLS = [
             "required": ["query"],
         },
     ),
+    Tool(
+        name="contact_create",
+        description=(
+            "Create a new contact in the Fastmail address book (default "
+            "address book). Use when an email signature or thread reveals a "
+            "person worth keeping in the Rolodex. Name is split given/surname "
+            "on the last space; `full` is preserved exactly."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "Display name, e.g. 'Peg Ruppert'"},
+                "emails": {"type": "array", "items": {"type": "string"}},
+                "phones": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "number": {"type": "string"},
+                            "label": {"type": "string", "description": "e.g. work, mobile"},
+                        },
+                        "required": ["number"],
+                    },
+                },
+                "organization": {"type": "string"},
+                "title": {"type": "string", "description": "Job title"},
+                "notes": {"type": "string", "description": "Free-text notes (vault wikilinks like [[name]] welcome)"},
+            },
+            "required": ["name"],
+        },
+    ),
+    Tool(
+        name="contact_update",
+        description=(
+            "Update an existing contact (id from contact_lookup/contact_search). "
+            "name/organization/title/notes REPLACE the field wholesale — read "
+            "first if you mean to append to notes. add_emails/add_phones APPEND "
+            "to the existing sets. Omitted fields are untouched. Returns the "
+            "refreshed contact."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "contact_id": {"type": "string"},
+                "name": {"type": "string"},
+                "organization": {"type": "string"},
+                "title": {"type": "string"},
+                "add_emails": {"type": "array", "items": {"type": "string"}},
+                "add_phones": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "number": {"type": "string"},
+                            "label": {"type": "string"},
+                        },
+                        "required": ["number"],
+                    },
+                },
+                "notes": {"type": "string", "description": "REPLACES the notes field entirely"},
+            },
+            "required": ["contact_id"],
+        },
+    ),
     # Meta
     Tool(
         name="courier_status",
@@ -1420,6 +1484,31 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
             limit = arguments.get("limit", 20)
             contacts = await jmap.search_contacts(query, limit=limit)
             return _text([c.summary_dict() for c in contacts])
+
+        elif name == "contact_create":
+            jmap = await _get_jmap()
+            contact = await jmap.create_contact(
+                name=arguments["name"],
+                emails=arguments.get("emails"),
+                phones=arguments.get("phones"),
+                organization=arguments.get("organization"),
+                title=arguments.get("title"),
+                notes=arguments.get("notes"),
+            )
+            return _text({"created": True, **contact.summary_dict()})
+
+        elif name == "contact_update":
+            jmap = await _get_jmap()
+            contact = await jmap.update_contact(
+                contact_id=arguments["contact_id"],
+                name=arguments.get("name"),
+                organization=arguments.get("organization"),
+                title=arguments.get("title"),
+                add_emails=arguments.get("add_emails"),
+                add_phones=arguments.get("add_phones"),
+                notes=arguments.get("notes"),
+            )
+            return _text({"updated": True, **contact.summary_dict()})
 
         # ── Meta tools ───────────────────────────────────────────
         elif name == "courier_status":

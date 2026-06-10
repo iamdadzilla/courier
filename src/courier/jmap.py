@@ -1208,6 +1208,183 @@ class JMAPClient:
                 break
         return [Contact.from_jmap(c) for c in cards]
 
+    # ── ContactCard WRITE (closes #51 — "Phase 1.5" of #40) ─────────────
+
+    @staticmethod
+    def _split_name(full: str) -> dict[str, Any]:
+        """Build a JSContact Name object from a display string.
+
+        Naive split: last whitespace token = surname, the rest = given.
+        Single token → given only. Always carries ``full`` so nothing is
+        lost to the split heuristic.
+        """
+        full = full.strip()
+        components: list[dict[str, str]] = []
+        parts = full.split()
+        if len(parts) >= 2:
+            components = [
+                {"kind": "given", "value": " ".join(parts[:-1])},
+                {"kind": "surname", "value": parts[-1]},
+            ]
+        elif parts:
+            components = [{"kind": "given", "value": parts[0]}]
+        return {"components": components, "isOrdered": True, "full": full}
+
+    async def _default_addressbook_id(self) -> str:
+        """The default AddressBook id (``isDefault`` if flagged, else first)."""
+        account_id = self._require_contacts_account()
+        responses = await self._call(
+            [["AddressBook/get", {"accountId": account_id}, "0"]],
+            extra_using=[self.CONTACTS_CAPABILITY],
+        )
+        books = responses[0][1].get("list", [])
+        if not books:
+            raise ValueError("No address books on this account")
+        for b in books:
+            if b.get("isDefault"):
+                return b["id"]
+        return books[0]["id"]
+
+    async def _get_card_raw(self, contact_id: str) -> dict[str, Any]:
+        """Fetch one raw ContactCard by id. Raises if not found."""
+        account_id = self._require_contacts_account()
+        responses = await self._call(
+            [[
+                "ContactCard/get",
+                {"accountId": account_id, "ids": [contact_id]},
+                "0",
+            ]],
+            extra_using=[self.CONTACTS_CAPABILITY],
+        )
+        cards = responses[0][1].get("list") or []
+        if not cards:
+            raise ValueError(f"Contact {contact_id!r} not found")
+        return cards[0]
+
+    async def create_contact(
+        self,
+        name: str,
+        emails: list[str] | None = None,
+        phones: list[dict[str, str]] | None = None,
+        organization: str | None = None,
+        title: str | None = None,
+        notes: str | None = None,
+    ) -> Contact:
+        """Create a contact card (closes #51).
+
+        ``phones``: ``[{"number": "...", "label": "work"}]`` (label optional).
+        The card lands in the account's default address book.
+        """
+        account_id = self._require_contacts_account()
+        card: dict[str, Any] = {
+            "addressBookIds": {await self._default_addressbook_id(): True},
+            "kind": "individual",
+            "name": self._split_name(name),
+        }
+        if emails:
+            card["emails"] = {
+                f"e{i}": {"address": a} for i, a in enumerate(emails)
+            }
+        if phones:
+            card["phones"] = {
+                f"p{i}": (
+                    {"number": p["number"], "label": p["label"]}
+                    if p.get("label") else {"number": p["number"]}
+                )
+                for i, p in enumerate(phones)
+            }
+        if organization:
+            card["organizations"] = {"o1": {"name": organization}}
+        if title:
+            card["titles"] = {"t1": {"name": title}}
+        if notes:
+            card["notes"] = {"n1": {"note": notes}}
+
+        responses = await self._call(
+            [[
+                "ContactCard/set",
+                {"accountId": account_id, "create": {"new": card}},
+                "0",
+            ]],
+            extra_using=[self.CONTACTS_CAPABILITY],
+        )
+        created = responses[0][1].get("created", {}).get("new")
+        if not created:
+            not_created = responses[0][1].get("notCreated", {}).get("new", {})
+            raise ValueError(
+                f"Contact creation failed: {not_created.get('type', 'unknown error')} "
+                f"{not_created.get('description', '')}".strip()
+            )
+        new_id = created["id"]
+        return Contact.from_jmap(await self._get_card_raw(new_id))
+
+    async def update_contact(
+        self,
+        contact_id: str,
+        name: str | None = None,
+        organization: str | None = None,
+        title: str | None = None,
+        add_emails: list[str] | None = None,
+        add_phones: list[dict[str, str]] | None = None,
+        notes: str | None = None,
+    ) -> Contact:
+        """Update fields on an existing contact card (closes #51).
+
+        Semantics (documented per the issue — no silent merge surprises):
+        ``name`` / ``organization`` / ``title`` / ``notes`` REPLACE the
+        corresponding property wholesale. ``add_emails`` / ``add_phones``
+        APPEND to the existing sets (read-modify-write — existing entries
+        are fetched and preserved). Omitted fields are untouched.
+
+        The notes round-trip preserves whatever convention the note carries
+        (e.g. the ``[[vault-wikilink]]`` pattern) — but a ``notes=`` value
+        replaces the whole note; read first if you mean to append.
+        """
+        account_id = self._require_contacts_account()
+        patch: dict[str, Any] = {}
+        if name is not None:
+            patch["name"] = self._split_name(name)
+        if organization is not None:
+            patch["organizations"] = {"o1": {"name": organization}}
+        if title is not None:
+            patch["titles"] = {"t1": {"name": title}}
+        if notes is not None:
+            patch["notes"] = {"n1": {"note": notes}}
+        if add_emails or add_phones:
+            raw = await self._get_card_raw(contact_id)
+            if add_emails:
+                merged = dict(raw.get("emails") or {})
+                for i, a in enumerate(add_emails):
+                    merged[f"e_new{i}"] = {"address": a}
+                patch["emails"] = merged
+            if add_phones:
+                merged_p = dict(raw.get("phones") or {})
+                for i, p in enumerate(add_phones):
+                    merged_p[f"p_new{i}"] = (
+                        {"number": p["number"], "label": p["label"]}
+                        if p.get("label") else {"number": p["number"]}
+                    )
+                patch["phones"] = merged_p
+        if not patch:
+            raise ValueError("update_contact called with nothing to update")
+
+        responses = await self._call(
+            [[
+                "ContactCard/set",
+                {"accountId": account_id, "update": {contact_id: patch}},
+                "0",
+            ]],
+            extra_using=[self.CONTACTS_CAPABILITY],
+        )
+        result = responses[0][1]
+        if contact_id in (result.get("notUpdated") or {}):
+            err = result["notUpdated"][contact_id]
+            raise ValueError(
+                f"Contact update failed: {err.get('type', 'unknown')} "
+                f"{err.get('description', '')}".strip()
+            )
+        return Contact.from_jmap(await self._get_card_raw(contact_id))
+
     async def get_email(self, email_id: str) -> Email:
         """Get a single email by ID."""
         responses = await self._call([
