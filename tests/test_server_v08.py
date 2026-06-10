@@ -194,3 +194,80 @@ async def test_create_draft_rejection_raises_not_empty_string():
         await JMAPClient.create_draft(
             client, to=[{"email": "x@y.com"}], subject="s", body="b",
         )
+
+
+# ---------------------------------------------------------------------------
+# add_emails/add_phones key collision + idempotent append — closes #64
+#
+# Found live: the morning sweep appended rhodge@advantageperformance.com as
+# e_new0; an evening append generated e_new0 again and silently clobbered it.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_add_email_skips_keys_from_previous_appends():
+    """The exact live regression: existing e_new0 must NOT be overwritten."""
+    client = _create_client()
+    client._get_card_raw = AsyncMock(return_value={
+        "id": "DaPV",
+        "name": {"full": "Richard Hodge"},
+        "emails": {
+            "0108b7": {"address": "richard@1st90.com"},
+            "e_new0": {"address": "rhodge@advantageperformance.com"},
+        },
+    })
+    client._call = AsyncMock(return_value=[
+        ["ContactCard/set", {"updated": {"DaPV": None}}, "0"],
+    ])
+    await JMAPClient.update_contact(client, "DaPV", add_emails=["richard@hi-team.net"])
+    merged = client._call.await_args.args[0][0][1]["update"]["DaPV"]["emails"]
+    assert merged["e_new0"] == {"address": "rhodge@advantageperformance.com"}
+    assert merged["e_new1"] == {"address": "richard@hi-team.net"}
+    assert len(merged) == 3
+
+
+@pytest.mark.asyncio
+async def test_add_email_already_present_is_noop_not_error():
+    """Idempotent append: re-adding an existing address makes no server write."""
+    client = _create_client()
+    client._get_card_raw = AsyncMock(return_value={
+        "id": "card-1",
+        "name": {"full": "Peg Ruppert"},
+        "emails": {"e0": {"address": "PRuppert@AdvantagePerformance.com"}},
+    })
+    client._call = AsyncMock()
+    result = await JMAPClient.update_contact(
+        client, "card-1", add_emails=["pruppert@advantageperformance.com"],
+    )
+    client._call.assert_not_awaited()
+    assert result.full_name == "Peg Ruppert"
+
+
+@pytest.mark.asyncio
+async def test_add_phone_skips_keys_and_dedupes_by_digits():
+    client = _create_client()
+    client._get_card_raw = AsyncMock(return_value={
+        "id": "card-1",
+        "name": {"full": "Lori Urban"},
+        "phones": {"p_new0": {"number": "(215) 435-2720"}},
+    })
+    client._call = AsyncMock(return_value=[
+        ["ContactCard/set", {"updated": {"card-1": None}}, "0"],
+    ])
+    await JMAPClient.update_contact(client, "card-1", add_phones=[
+        {"number": "215.435.2720", "label": "work"},   # same digits → skipped
+        {"number": "609 555-0100", "label": "mobile"},  # new → p_new1
+    ])
+    merged = client._call.await_args.args[0][0][1]["update"]["card-1"]["phones"]
+    assert merged["p_new0"] == {"number": "(215) 435-2720"}
+    assert merged["p_new1"] == {"number": "609 555-0100", "label": "mobile"}
+    assert len(merged) == 2
+
+
+@pytest.mark.asyncio
+async def test_update_contact_no_args_still_raises():
+    client = _create_client()
+    client._call = AsyncMock()
+    with pytest.raises(ValueError, match="nothing to update"):
+        await JMAPClient.update_contact(client, "card-1")
+    client._call.assert_not_awaited()

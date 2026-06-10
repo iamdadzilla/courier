@@ -1361,19 +1361,47 @@ class JMAPClient:
         if add_emails or add_phones:
             raw = await self._get_card_raw(contact_id)
             if add_emails:
+                # Collision-safe keys + idempotent append (#64): a previous
+                # append may already occupy e_new0 — reusing the key would
+                # silently REPLACE that entry. And "add" never duplicates an
+                # address already on the card.
                 merged = dict(raw.get("emails") or {})
-                for i, a in enumerate(add_emails):
-                    merged[f"e_new{i}"] = {"address": a}
-                patch["emails"] = merged
+                present = {(v or {}).get("address", "").lower() for v in merged.values()}
+                n = 0
+                for a in add_emails:
+                    if a.lower() in present:
+                        continue
+                    while f"e_new{n}" in merged:
+                        n += 1
+                    merged[f"e_new{n}"] = {"address": a}
+                    present.add(a.lower())
+                if len(merged) > len(raw.get("emails") or {}):
+                    patch["emails"] = merged
             if add_phones:
                 merged_p = dict(raw.get("phones") or {})
-                for i, p in enumerate(add_phones):
-                    merged_p[f"p_new{i}"] = (
+
+                def _digits(s: str) -> str:
+                    return "".join(ch for ch in s if ch.isdigit())
+
+                present_p = {_digits((v or {}).get("number", "")) for v in merged_p.values()}
+                n = 0
+                for p in add_phones:
+                    if _digits(p["number"]) in present_p:
+                        continue
+                    while f"p_new{n}" in merged_p:
+                        n += 1
+                    merged_p[f"p_new{n}"] = (
                         {"number": p["number"], "label": p["label"]}
                         if p.get("label") else {"number": p["number"]}
                     )
-                patch["phones"] = merged_p
+                    present_p.add(_digits(p["number"]))
+                if len(merged_p) > len(raw.get("phones") or {}):
+                    patch["phones"] = merged_p
         if not patch:
+            if add_emails or add_phones:
+                # Everything requested was already on the card — idempotent
+                # no-op, not an error. Return the current contact unchanged.
+                return Contact.from_jmap(await self._get_card_raw(contact_id))
             raise ValueError("update_contact called with nothing to update")
 
         responses = await self._call(

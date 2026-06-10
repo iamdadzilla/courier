@@ -5,6 +5,21 @@ All notable changes to Courier are documented here. Format loosely based on
 
 ## [Unreleased]
 
+## [0.8.4] — 2026-06-10
+
+**Appends that never clobber.**
+
+### Fixed
+- **`contact_update` append-key collision** (closes #64). `add_emails`/
+  `add_phones` generated keys `e_new0`/`p_new0`… afresh on every call, so a
+  second append silently REPLACED whatever a previous append had stored
+  under the same key. Found live when an evening email append clobbered an
+  address added that morning. Keys now skip past occupied slots.
+- **Appends are idempotent.** Re-adding an address (case-insensitive) or
+  phone (digit-normalized) already on the card is a no-op, not a duplicate
+  — and an all-duplicate append returns the contact unchanged instead of
+  raising "nothing to update".
+
 ## [0.8.3] — 2026-06-10
 
 **contact_create actually works.** Found by the first live `contact_create`
