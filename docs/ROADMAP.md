@@ -5,14 +5,15 @@
 > - Shipped rows → update `CHANGELOG.md` (you do this per release anyway)
 > - Bugs / enhancements → [open or close a GitHub issue](https://github.com/iamdadzilla/courier/issues)
 >
-> Last regenerated: 2026-06-10 17:08 UTC
+> Last regenerated: 2026-06-10 17:09 UTC
 
-# Courier MCP — Feature Roadmap (v0.8.0)
+# Courier MCP — Feature Roadmap (v0.8.1)
 
 ## Shipped
 
 | Version | Date | Tools |
 |---------|------|-------|
+| ✅ v0.8.1 | 2026-06-10 | _(no new tools)_ |
 | ✅ v0.8.0 | 2026-06-10 | _(no new tools)_ |
 | ✅ v0.7.0 | 2026-06-10 | _(no new tools)_ |
 | ✅ v0.6.0 | 2026-05-29 | `email_search`, `email_drafts`, `contact_lookup`, `contact_search` |
