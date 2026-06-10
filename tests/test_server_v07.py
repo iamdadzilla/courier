@@ -512,3 +512,136 @@ async def test_call_tool_contact_update_passes_through():
     payload = json.loads(result[0].text)
     assert payload["updated"] is True
     assert payload["title"] == "Partner"
+
+
+# ---------------------------------------------------------------------------
+# _send_event_invitations + calendar_create notify wiring — closes #48
+# ---------------------------------------------------------------------------
+
+EVENT_ICAL_FOR_INVITE = (
+    "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\n"
+    "UID:evt-9\r\nSUMMARY:Planning\r\n"
+    "DTSTART:20260615T150000Z\r\nDTEND:20260615T160000Z\r\n"
+    "ORGANIZER:mailto:jim@hi-team.net\r\n"
+    "ATTENDEE;RSVP=TRUE;PARTSTAT=NEEDS-ACTION:mailto:peg@apg.com\r\n"
+    "END:VEVENT\r\nEND:VCALENDAR\r\n"
+)
+
+
+def _invite_fixtures():
+    from courier.cal import CalDAVClient
+
+    cal = MagicMock()
+    cal.account = MagicMock(username="jim@hi-team.net")
+    raw_event = MagicMock(data=EVENT_ICAL_FOR_INVITE)
+    cal._find_event_by_uid = MagicMock(return_value=(MagicMock(), raw_event))
+    cal._build_itip_request = CalDAVClient._build_itip_request
+    cal._extract_event_summary = CalDAVClient._extract_event_summary
+
+    jmap = MagicMock()
+    jmap.upload_blob = AsyncMock(return_value={"blobId": "B-req", "size": 100})
+    jmap.send_email = AsyncMock(return_value="invite-email-1")
+    return cal, jmap
+
+
+@pytest.mark.asyncio
+async def test_send_event_invitations_happy_path():
+    from courier.server import _send_event_invitations
+
+    cal, jmap = _invite_fixtures()
+    result = await _send_event_invitations(cal, jmap, "evt-9", ["peg@apg.com"])
+
+    assert result["notify_status"] == "sent"
+    assert result["invited"] == ["peg@apg.com"]
+    # Blob uploaded with method=REQUEST content type
+    upload_kwargs = jmap.upload_blob.await_args.kwargs
+    assert "method=REQUEST" in upload_kwargs["content_type"]
+    # The uploaded payload IS an iTIP REQUEST
+    payload = jmap.upload_blob.await_args.args[0].decode()
+    assert "METHOD:REQUEST" in payload
+    # Email addressed to the attendee, invite.ics attached
+    send_kwargs = jmap.send_email.await_args.kwargs
+    assert send_kwargs["to"] == [{"email": "peg@apg.com"}]
+    assert send_kwargs["subject"] == "Invitation: Planning"
+    assert send_kwargs["attachments"][0]["name"] == "invite.ics"
+    assert send_kwargs["attachments"][0]["type"] == "text/calendar"
+
+
+@pytest.mark.asyncio
+async def test_send_event_invitations_failure_does_not_raise():
+    """Calendar write is authoritative — invitation failure surfaces in
+    notify_status, never as an exception."""
+    from courier.server import _send_event_invitations
+
+    cal, jmap = _invite_fixtures()
+    jmap.upload_blob = AsyncMock(side_effect=ConnectionError("smtp down"))
+    result = await _send_event_invitations(cal, jmap, "evt-9", ["peg@apg.com"])
+    assert result["notify_status"].startswith("failed:")
+    assert result["invited"] == []
+
+
+@pytest.mark.asyncio
+async def test_send_event_invitations_event_vanished():
+    from courier.server import _send_event_invitations
+
+    cal, jmap = _invite_fixtures()
+    cal._find_event_by_uid = MagicMock(return_value=None)
+    result = await _send_event_invitations(cal, jmap, "evt-9", ["peg@apg.com"])
+    assert result["notify_status"].startswith("skipped:")
+
+
+def test_calendar_create_schema_has_notify_attendees():
+    tool = next(t for t in TOOLS if t.name == "calendar_create")
+    props = tool.inputSchema["properties"]
+    assert props["notify_attendees"]["default"] is True
+
+
+@pytest.mark.asyncio
+async def test_calendar_create_handler_sends_invitations_by_default():
+    from courier.server import call_tool
+
+    fake_event = MagicMock(uid="evt-9")
+    fake_event.summary_dict = MagicMock(return_value={"uid": "evt-9"})
+    mock_cal = MagicMock()
+    mock_cal.create_event = MagicMock(return_value=fake_event)
+    mock_cal.local_tz = None
+    mock_jmap = MagicMock()
+
+    async def fake_invites(cal, jmap, uid, attendees):
+        return {"notify_status": "sent", "invited": attendees}
+
+    async def fake_get_jmap():
+        return mock_jmap
+
+    with patch("courier.server._get_caldav", return_value=mock_cal), \
+         patch("courier.server._get_jmap", side_effect=fake_get_jmap), \
+         patch("courier.server._send_event_invitations", side_effect=fake_invites):
+        result = await call_tool("calendar_create", {
+            "summary": "s", "start": "2026-06-15T15:00:00",
+            "end": "2026-06-15T16:00:00", "attendees": ["peg@apg.com"],
+        })
+
+    payload = json.loads(result[0].text)
+    assert payload["notify_status"] == "sent"
+    assert payload["invited"] == ["peg@apg.com"]
+
+
+@pytest.mark.asyncio
+async def test_calendar_create_handler_notify_false_skips():
+    from courier.server import call_tool
+
+    fake_event = MagicMock(uid="evt-9")
+    fake_event.summary_dict = MagicMock(return_value={"uid": "evt-9"})
+    mock_cal = MagicMock()
+    mock_cal.create_event = MagicMock(return_value=fake_event)
+    mock_cal.local_tz = None
+
+    with patch("courier.server._get_caldav", return_value=mock_cal):
+        result = await call_tool("calendar_create", {
+            "summary": "s", "start": "2026-06-15T15:00:00",
+            "end": "2026-06-15T16:00:00", "attendees": ["peg@apg.com"],
+            "notify_attendees": False,
+        })
+
+    payload = json.loads(result[0].text)
+    assert payload["notify_status"] == "skipped: notify_attendees=false"

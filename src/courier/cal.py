@@ -565,8 +565,16 @@ class CalDAVClient:
         # Build iCalendar string
         attendee_lines = ""
         if attendees:
+            # #48: an event with attendees is a scheduling object and MUST
+            # carry ORGANIZER (RFC 5545 §3.8.4.3) — without it no client or
+            # server can route RSVPs, and iTIP REQUEST generation is
+            # impossible. The 2026-06-10 probe found events stored with
+            # ATTENDEE but no ORGANIZER; this is the fix.
+            attendee_lines += f"\nORGANIZER:mailto:{self.account.username}"
             for addr in attendees:
-                attendee_lines += f"\nATTENDEE;RSVP=TRUE:mailto:{addr}"
+                attendee_lines += (
+                    f"\nATTENDEE;RSVP=TRUE;PARTSTAT=NEEDS-ACTION:mailto:{addr}"
+                )
 
         # Detect all-day: explicit flag, or both start/end are date (not datetime)
         is_all_day = all_day or (
@@ -810,6 +818,80 @@ END:VCALENDAR"""
             out_lines.append(fields["DTSTART"])
         if "DTEND" in fields:
             out_lines.append(fields["DTEND"])
+        out_lines.append(f"SEQUENCE:{fields.get('SEQUENCE', '0')}")
+        out_lines.extend(["END:VEVENT", "END:VCALENDAR"])
+        return "\r\n".join(out_lines) + "\r\n"
+
+    @staticmethod
+    def _build_itip_request(
+        source_ical: str,
+        organizer_email: str,
+        now_iso: str | None = None,
+    ) -> str:
+        """Compose an iTIP REQUEST VCALENDAR from a stored event (closes #48).
+
+        Per RFC 5546 §3.2.2, a REQUEST is the organizer's invitation: it
+        carries the full event (UID, DTSTART/DTEND, SUMMARY, LOCATION) plus
+        ORGANIZER and ALL ATTENDEE lines, with METHOD:REQUEST at VCALENDAR
+        level so receiving clients (Outlook, Google, Apple) render the
+        accept/tentative/decline bar.
+
+        ``organizer_email`` synthesizes an ORGANIZER line when the source
+        lacks one (pre-#48 events). Folded lines are unfolded first (#45
+        pattern). Pure string transform; ``now_iso`` for deterministic
+        DTSTAMP in tests.
+
+        Raises ``ValueError`` on missing UID or missing ATTENDEEs (a
+        REQUEST without invitees is meaningless).
+        """
+        fields: dict[str, str] = {}
+        attendee_lines: list[str] = []
+        for raw in CalDAVClient._unfold_ical_lines(source_ical):
+            line = raw.rstrip("\r")
+            if line.startswith("UID:"):
+                fields["UID"] = line[len("UID:"):]
+            elif line.startswith(("ORGANIZER:", "ORGANIZER;")):
+                fields["ORGANIZER"] = line
+            elif line.startswith("ATTENDEE"):
+                attendee_lines.append(line)
+            elif line.startswith("SUMMARY:"):
+                fields["SUMMARY"] = line
+            elif line.startswith(("DTSTART:", "DTSTART;")):
+                fields["DTSTART"] = line
+            elif line.startswith(("DTEND:", "DTEND;")):
+                fields["DTEND"] = line
+            elif line.startswith("LOCATION:"):
+                fields["LOCATION"] = line
+            elif line.startswith("SEQUENCE:"):
+                fields["SEQUENCE"] = line[len("SEQUENCE:"):]
+
+        if not fields.get("UID"):
+            raise ValueError("Source iCal missing UID — cannot build REQUEST")
+        if not attendee_lines:
+            raise ValueError(
+                "Source iCal has no ATTENDEE lines — nothing to invite"
+            )
+        organizer_line = fields.get(
+            "ORGANIZER", f"ORGANIZER:mailto:{organizer_email}"
+        )
+
+        if now_iso is None:
+            now_iso = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+
+        out_lines = [
+            "BEGIN:VCALENDAR",
+            "PRODID:-//Courier//AI-Native Calendar//EN",
+            "VERSION:2.0",
+            "METHOD:REQUEST",
+            "BEGIN:VEVENT",
+            f"UID:{fields['UID']}",
+            f"DTSTAMP:{now_iso}",
+            organizer_line,
+            *attendee_lines,
+        ]
+        for key in ("SUMMARY", "DTSTART", "DTEND", "LOCATION"):
+            if key in fields:
+                out_lines.append(fields[key])
         out_lines.append(f"SEQUENCE:{fields.get('SEQUENCE', '0')}")
         out_lines.extend(["END:VEVENT", "END:VCALENDAR"])
         return "\r\n".join(out_lines) + "\r\n"

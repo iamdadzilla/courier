@@ -233,6 +233,66 @@ async def _rsvp_with_notification(
     return result
 
 
+async def _send_event_invitations(
+    cal: CalDAVClient,
+    jmap: JMAPClient,
+    event_uid: str,
+    attendees: list[str],
+) -> dict[str, Any]:
+    """Send iTIP REQUEST invitations for a just-created event (closes #48).
+
+    Mirrors ``_rsvp_with_notification``'s contract: the calendar write is
+    authoritative; invitation failure NEVER fails the creation. Returns a
+    dict merged into the tool result — ``notify_status`` is always present
+    (``"sent"`` / ``"failed: …"`` / ``"skipped: …"``).
+
+    Probe finding (2026-06-10, mirrors the v0.5.0 REPLY probe): Fastmail
+    does not auto-send scheduling messages on CalDAV writes — events were
+    stored with ATTENDEE lines and nothing ever reached the invitees. The
+    organizer's client must send REQUEST itself; that's this function.
+    """
+    result: dict[str, Any] = {}
+    try:
+        found = cal._find_event_by_uid(event_uid)
+        if found is None:
+            result["notify_status"] = "skipped: event vanished after create"
+            return result
+        _source_cal, event = found
+        request_ical = CalDAVClient._build_itip_request(
+            event.data, organizer_email=cal.account.username,
+        )
+        summary = CalDAVClient._extract_event_summary(event.data) or "(no subject)"
+        upload = await jmap.upload_blob(
+            request_ical.encode("utf-8"),
+            content_type="text/calendar; method=REQUEST; charset=utf-8",
+        )
+        email_id = await jmap.send_email(
+            to=[{"email": a} for a in attendees],
+            subject=f"Invitation: {summary}",
+            body=(
+                f"You're invited: {summary}.\n\n"
+                "Accept or decline from the attached invitation — your "
+                "calendar app should show the response buttons."
+            ),
+            attachments=[{
+                "blobId": upload["blobId"],
+                "type": "text/calendar",
+                "name": "invite.ics",
+                "disposition": "attachment",
+                "size": upload.get("size", len(request_ical.encode("utf-8"))),
+            }],
+        )
+        result["invited"] = attendees
+        result["invitation_email_id"] = email_id
+        result["notify_status"] = "sent"
+    except Exception as exc:  # noqa: BLE001
+        # Event creation already landed; surface the invitation failure
+        # rather than fail the whole create.
+        result["notify_status"] = f"failed: {exc!r}"
+        result["invited"] = []
+    return result
+
+
 def _text(data: Any) -> list[TextContent]:
     """Wrap data as MCP text content."""
     if isinstance(data, str):
@@ -713,7 +773,11 @@ TOOLS = [
         description=(
             "Create a calendar event. Set show_as='free' for events that "
             "appear on the calendar but don't block the time slot in "
-            "free/busy queries (e.g., a colleague's session you're monitoring)."
+            "free/busy queries (e.g., a colleague's session you're monitoring). "
+            "When attendees are given, real iTIP REQUEST invitations are "
+            "emailed to them by default (Fastmail does NOT do this on its "
+            "own) — recipients get accept/decline buttons in their client. "
+            "Set notify_attendees=false for silent holds."
         ),
         inputSchema={
             "type": "object",
@@ -728,6 +792,15 @@ TOOLS = [
                     "type": "array",
                     "items": {"type": "string"},
                     "description": "Attendee email addresses",
+                },
+                "notify_attendees": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": (
+                        "Email iTIP REQUEST invitations to attendees "
+                        "(default true). False = write the event silently "
+                        "(hold without inviting)."
+                    ),
                 },
                 "show_as": {
                     "type": "string",
@@ -1390,7 +1463,18 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
                 all_day=is_all_day,
                 show_as=arguments.get("show_as", "busy"),
             )
-            return _text(event.summary_dict(local_tz=cal.local_tz))
+            result = event.summary_dict(local_tz=cal.local_tz)
+            # #48: Fastmail does not auto-send iTIP REQUEST on CalDAV writes
+            # (probe-verified 2026-06-10) — Courier sends the invitations.
+            attendees = arguments.get("attendees") or []
+            if attendees and arguments.get("notify_attendees", True):
+                jmap = await _get_jmap()
+                result.update(await _send_event_invitations(
+                    cal, jmap, event.uid, attendees,
+                ))
+            elif attendees:
+                result["notify_status"] = "skipped: notify_attendees=false"
+            return _text(result)
 
         elif name == "calendar_update":
             cal = _get_caldav()
