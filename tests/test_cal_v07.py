@@ -134,7 +134,8 @@ class TestToUtcInput:
     def test_offset_bearing_honored(self):
         """The #53 repro: 10:30-05:00 must become 15:30Z, not 10:30Z."""
         client = _tz_client()
-        from datetime import timezone as tz, timedelta as td
+        from datetime import timedelta as td
+        from datetime import timezone as tz
         v = datetime(2026, 6, 10, 10, 30, tzinfo=tz(td(hours=-5)))
         out = client._to_utc_input(v)
         assert out.strftime("%Y%m%dT%H%M%SZ") == "20260610T153000Z"
@@ -176,7 +177,8 @@ class TestCreateEventTimezone:
 
     def test_offset_input_lands_at_correct_instant(self):
         """The calibration-booking bug: 10:30-05:00 used to store 10:30Z."""
-        from datetime import timezone as tz, timedelta as td
+        from datetime import timedelta as td
+        from datetime import timezone as tz
         ical = self._create_ical(
             datetime(2026, 6, 10, 10, 30, tzinfo=tz(td(hours=-5)))
         )
