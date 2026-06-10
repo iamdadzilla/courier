@@ -12,12 +12,15 @@
 releases:
   v0.9:
     target: TBD
-    theme: Reliability / CI
+    theme: Trust levels — graduated agent autonomy
     features:
       - area: infra
-        label: Fake JMAP harness + replay mode
+        label: "Configurable trust levels: read / file / correspond / manage"
+        notes: Server-side capability gating beneath the model — tier-filtered list_tools, loud denials, agent cannot self-escalate, setup defaults to 'file'. Spec at docs/superpowers/specs/2026-06-10-courier-v0.9-trust-levels.md. Tiers mirror how Courier's own operators extended autonomy over two months of production use.
+        issue: 66
       - area: infra
-        label: Exponential backoff on JMAP/CalDAV network errors
+        label: Tier modifiers — outbound send allowlist + daily send cap
+        notes: Stretch; may slip to v0.9.x
 
   v0.10:
     target: TBD
@@ -27,6 +30,8 @@ releases:
         label: mkdocs documentation site
       - area: infra
         label: courier setup UX improvements
+      - area: infra
+        label: README security / threat-model section
 
   v1.0:
     target: TBD
@@ -38,6 +43,10 @@ releases:
 # Out-of-release standing intentions — enhancement-labeled, no target.
 # These surface in the roadmap as 💡 rows, not 📋.
 enhancements:
+  - area: infra
+    label: Fake JMAP harness + replay mode
+  - area: infra
+    label: Exponential backoff on JMAP/CalDAV network errors
   - area: calendar
     label: Per-occurrence recurrence editing (RECURRENCE-ID overrides)
     issue: 50
