@@ -892,9 +892,9 @@ class JMAPClient:
                 "0",
             ],
         ])
-        created = responses[0][1].get("created", {})
+        created = responses[0][1].get("created") or {}
         if "new" not in created:
-            not_created = responses[0][1].get("notCreated", {})
+            not_created = responses[0][1].get("notCreated") or {}
             err = not_created.get("new", not_created)
             err_type = err.get("type", "unknown") if isinstance(err, dict) else "unknown"
             err_desc = err.get("description", err) if isinstance(err, dict) else err
@@ -1278,6 +1278,10 @@ class JMAPClient:
         """
         account_id = self._require_contacts_account()
         card: dict[str, Any] = {
+            # @type and version are REQUIRED Card properties (RFC 9553
+            # §2.1.2) — Fastmail rejects the create without them (#61).
+            "@type": "Card",
+            "version": "1.0",
             "addressBookIds": {await self._default_addressbook_id(): True},
             "kind": "individual",
             "name": self._split_name(name),
@@ -1309,9 +1313,12 @@ class JMAPClient:
             ]],
             extra_using=[self.CONTACTS_CAPABILITY],
         )
-        created = responses[0][1].get("created", {}).get("new")
+        # RFC 8620: a failed create returns "created": null (key present,
+        # value null) — plain .get(key, default) doesn't cover that (#61).
+        result = responses[0][1]
+        created = (result.get("created") or {}).get("new")
         if not created:
-            not_created = responses[0][1].get("notCreated", {}).get("new", {})
+            not_created = (result.get("notCreated") or {}).get("new") or {}
             raise ValueError(
                 f"Contact creation failed: {not_created.get('type', 'unknown error')} "
                 f"{not_created.get('description', '')}".strip()
@@ -1789,8 +1796,17 @@ class JMAPClient:
                 "0",
             ],
         ])
-        created = responses[0][1].get("created", {})
-        return created.get("draft", {}).get("id", "")
+        result = responses[0][1]
+        created = (result.get("created") or {}).get("draft")
+        if not created:
+            # Loud, not silent: an empty-string draft id used to masquerade
+            # as success when the server rejected the create (#61).
+            not_created = (result.get("notCreated") or {}).get("draft") or {}
+            raise ValueError(
+                f"Draft creation failed: {not_created.get('type', 'unknown error')} "
+                f"{not_created.get('description', '')}".strip()
+            )
+        return created.get("id", "")
 
     async def send_email(
         self,

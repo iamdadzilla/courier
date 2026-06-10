@@ -117,3 +117,80 @@ async def test_call_tool_contact_delete_passes_through():
     payload = json.loads(result[0].text)
     assert payload["deleted"] is True
     assert payload["name"] == "Peg Ruppert"
+
+
+# ---------------------------------------------------------------------------
+# contact_create card shape + null-safe /set parsing — closes #61
+#
+# Found by the first live contact_create call ever made: Fastmail rejected
+# the card (missing required @type/version, RFC 9553 §2.1.2) and returned
+# "created": null — which .get("created", {}) does NOT default away, so the
+# parser crashed before it could surface the notCreated reason.
+# ---------------------------------------------------------------------------
+
+
+def _create_client() -> MagicMock:
+    client = MagicMock(spec=JMAPClient)
+    client.CONTACTS_CAPABILITY = JMAPClient.CONTACTS_CAPABILITY
+    client._require_contacts_account = lambda: "contacts-acct"
+    client._split_name = JMAPClient._split_name
+    client._default_addressbook_id = AsyncMock(return_value="ab-default")
+    client._get_card_raw = AsyncMock(return_value=RAW_CARD)
+    return client
+
+
+@pytest.mark.asyncio
+async def test_create_contact_card_carries_required_jscontact_props():
+    """RFC 9553 §2.1.2: @type and version are REQUIRED — Fastmail rejects without."""
+    client = _create_client()
+    client._call = AsyncMock(return_value=[
+        ["ContactCard/set", {"created": {"new": {"id": "card-1"}}}, "0"],
+    ])
+    await JMAPClient.create_contact(client, name="Bonnie Pizarro")
+    card = client._call.await_args.args[0][0][1]["create"]["new"]
+    assert card["@type"] == "Card"
+    assert card["version"] == "1.0"
+
+
+@pytest.mark.asyncio
+async def test_create_contact_null_created_surfaces_server_reason():
+    """The exact live-failure shape: created is null, reason in notCreated."""
+    client = _create_client()
+    client._call = AsyncMock(return_value=[
+        ["ContactCard/set", {
+            "created": None,
+            "notCreated": {"new": {
+                "type": "invalidProperties", "description": "version is required"}},
+        }, "0"],
+    ])
+    with pytest.raises(ValueError, match="invalidProperties.*version is required"):
+        await JMAPClient.create_contact(client, name="Bonnie Pizarro")
+
+
+@pytest.mark.asyncio
+async def test_create_contact_null_created_null_notcreated_raises_clean():
+    client = _create_client()
+    client._call = AsyncMock(return_value=[
+        ["ContactCard/set", {"created": None, "notCreated": None}, "0"],
+    ])
+    with pytest.raises(ValueError, match="unknown error"):
+        await JMAPClient.create_contact(client, name="Bonnie Pizarro")
+
+
+@pytest.mark.asyncio
+async def test_create_draft_rejection_raises_not_empty_string():
+    """create_draft used to return '' on a rejected create — success-shaped failure."""
+    client = MagicMock(spec=JMAPClient)
+    client.session = MagicMock(account_id="acct")
+    client.get_mailbox_id = AsyncMock(return_value="drafts-id")
+    client._call = AsyncMock(return_value=[
+        ["Email/set", {
+            "created": None,
+            "notCreated": {"draft": {
+                "type": "invalidProperties", "description": "bad header"}},
+        }, "0"],
+    ])
+    with pytest.raises(ValueError, match="invalidProperties.*bad header"):
+        await JMAPClient.create_draft(
+            client, to=[{"email": "x@y.com"}], subject="s", body="b",
+        )
