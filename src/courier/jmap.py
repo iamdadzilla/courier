@@ -1386,6 +1386,41 @@ class JMAPClient:
             )
         return Contact.from_jmap(await self._get_card_raw(contact_id))
 
+    async def delete_contact(self, contact_id: str) -> dict[str, Any]:
+        """Permanently delete a contact card (closes #59).
+
+        ContactCard/set ``destroy`` — there is NO trash can for contacts
+        (unlike mail), so a destroyed card is unrecoverable. The card is
+        fetched first so a bad id fails with a clean "not found" before
+        anything is destroyed, and so the result names what was removed.
+        """
+        account_id = self._require_contacts_account()
+        contact = Contact.from_jmap(await self._get_card_raw(contact_id))
+        responses = await self._call(
+            [[
+                "ContactCard/set",
+                {"accountId": account_id, "destroy": [contact_id]},
+                "0",
+            ]],
+            extra_using=[self.CONTACTS_CAPABILITY],
+        )
+        result = responses[0][1]
+        if contact_id in (result.get("notDestroyed") or {}):
+            err = result["notDestroyed"][contact_id]
+            raise ValueError(
+                f"Contact delete failed: {err.get('type', 'unknown')} "
+                f"{err.get('description', '')}".strip()
+            )
+        if contact_id not in (result.get("destroyed") or []):
+            raise ValueError(
+                f"Contact delete failed: server did not confirm destroy of {contact_id!r}"
+            )
+        return {
+            "deleted": True,
+            "contact_id": contact_id,
+            "name": contact.full_name,
+        }
+
     async def get_email(self, email_id: str) -> Email:
         """Get a single email by ID."""
         responses = await self._call([
