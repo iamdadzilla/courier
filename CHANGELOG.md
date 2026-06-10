@@ -5,6 +5,14 @@ All notable changes to Courier are documented here. Format loosely based on
 
 ## [Unreleased]
 
+## [0.7.0] — 2026-06-10
+
+**Identity release.** Send-from-identity (closes #47) plus the previously
+unreleased reliability fixes: `courier_status` live probe + `version`
+(closes #37) and `_update_partstat` RFC 5545 line unfolding (the #46
+follow-up). Removes the official Fastmail MCP's last daily-path
+specialty, enabling the Courier-only test.
+
 ### Added
 
 - **Send-from-identity** — closes #47. `from` parameter (a verified
