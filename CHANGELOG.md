@@ -5,6 +5,25 @@ All notable changes to Courier are documented here. Format loosely based on
 
 ## [Unreleased]
 
+## [0.8.3] — 2026-06-10
+
+**contact_create actually works.** Found by the first live `contact_create`
+call ever made (an agent-driven contact-enrichment sweep) — the unit tests
+passed while the real server rejected every create.
+
+### Fixed
+- **`contact_create` sends the required JSContact properties** (closes #61).
+  RFC 9553 §2.1.2 makes `version` (and `@type`) required Card properties;
+  Fastmail rejected every card without them.
+- **Null-safe `/set` response parsing.** RFC 8620 returns `"created": null`
+  (key present, value null) on a failed create; `.get("created", {})` does
+  not default that away, so the parser crashed with `'NoneType' object has
+  no attribute 'get'` before it could surface the `notCreated` reason.
+  Fixed in `create_contact`, `create_draft`, and `create_mailbox`.
+- **`create_draft` failures are loud now.** A rejected draft create used to
+  return `""` as a success-looking draft id; it now raises with the
+  server's reason.
+
 ## [0.8.2] — 2026-06-10
 
 **Contact CRUD complete.**
