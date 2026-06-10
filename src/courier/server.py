@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import date, datetime, timezone
+from datetime import date, datetime
 from typing import Any
 
 from mcp.server import Server
@@ -39,23 +39,40 @@ app = Server(
         "  • email_read(email_id) for any specific message that needs the full "
         "body. email_thread_digest(thread_id) for token-budgeted thread reads.\n"
         "\n"
-        "Email — sent-mail and search:\n"
+        "Email — sent-mail, drafts, and search:\n"
         "  • email_sent_since(after) is the cross-reference primitive for "
         "'what have I sent recently' — do NOT use email_search(from=me).\n"
-        "  • email_search is general-purpose; prefer the dedicated tools above "
-        "when they fit.\n"
+        "  • email_drafts() is the authoritative source for what is actually "
+        "in Drafts — never claim a draft exists without checking it.\n"
+        "  • email_search is general-purpose (including mailbox= for "
+        "per-folder listing); prefer the dedicated tools above when they fit.\n"
         "\n"
         "Email — write:\n"
         "  • email_reply, email_forward, email_send, email_draft all accept "
         "content_type='text/html' for HTML bodies (multipart/alternative with "
-        "auto plain-text fallback).\n"
+        "auto plain-text fallback) and an optional from= to send as a "
+        "configured identity/alias (list_identities enumerates them; an "
+        "unknown address raises). email_reply to alias-addressed mail "
+        "defaults to replying from that alias.\n"
         "  • email_archive / email_trash / email_mark_read / email_move / "
         "email_label are batch-friendly.\n"
         "\n"
+        "Contacts:\n"
+        "  • contact_lookup(address) / contact_search(query) for reads — "
+        "resolve a sender to a person before guessing.\n"
+        "  • contact_create / contact_update for writes. Update semantics: "
+        "name/org/title/notes REPLACE the field; add_emails/add_phones APPEND.\n"
+        "\n"
         "Calendar:\n"
-        "  • Read: calendar_today / calendar_week / calendar_events.\n"
+        "  • Read: calendar_today / calendar_week / calendar_events; "
+        "calendar_search(query) for text search across summary, location, "
+        "and description.\n"
         "  • Write: calendar_create / calendar_update / calendar_move / "
-        "calendar_delete.\n"
+        "calendar_delete. Input datetimes: UTC offsets are honored; naive "
+        "datetimes mean the account's local timezone.\n"
+        "  • Invitations: calendar_create with attendees sends real iTIP "
+        "REQUEST invitation emails by default — treat it as an "
+        "outward-facing send. Pass notify_attendees=false for a silent hold.\n"
         "  • RSVP: calendar_rsvp updates PARTSTAT and (default) sends an iTIP "
         "REPLY to the organizer so their calendar reflects your response. "
         "Pass notify_organizer=false to skip the email.\n"
@@ -354,7 +371,9 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "limit": {"type": "integer", "description": "Max emails to fetch", "default": 100},
-                "unread_only": {"type": "boolean", "description": "Only unread emails", "default": False},
+                "unread_only": {
+                    "type": "boolean", "description": "Only unread emails", "default": False
+                },
                 "body_mode": {
                     "type": "string",
                     "enum": ["snippet", "none"],
@@ -369,7 +388,8 @@ TOOLS = [
     ),
     Tool(
         name="email_new",
-        description="Get emails received since last check (watermark-based). First call returns recent emails and sets watermark.",
+        description="Get emails received since last check (watermark-based). "
+        "First call returns recent emails and sets watermark.",
         inputSchema={
             "type": "object",
             "properties": {
@@ -544,7 +564,10 @@ TOOLS = [
         inputSchema={
             "type": "object",
             "properties": {
-                "email_ids": {"type": "array", "items": {"type": "string"}, "description": "Email IDs to archive"},
+                "email_ids": {
+                    "type": "array", "items": {"type": "string"},
+                    "description": "Email IDs to archive",
+                },
                 "labels": {
                     "type": "array",
                     "items": {"type": "string"},
@@ -589,10 +612,22 @@ TOOLS = [
         inputSchema={
             "type": "object",
             "properties": {
-                "to": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}, "email": {"type": "string"}}}},
+                "to": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {"name": {"type": "string"}, "email": {"type": "string"}},
+                    },
+                },
                 "subject": {"type": "string"},
                 "body": {"type": "string"},
-                "cc": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}, "email": {"type": "string"}}}},
+                "cc": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {"name": {"type": "string"}, "email": {"type": "string"}},
+                    },
+                },
                 "content_type": {
                     "type": "string",
                     "enum": ["text/plain", "text/html"],
@@ -624,10 +659,22 @@ TOOLS = [
         inputSchema={
             "type": "object",
             "properties": {
-                "to": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}, "email": {"type": "string"}}}},
+                "to": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {"name": {"type": "string"}, "email": {"type": "string"}},
+                    },
+                },
                 "subject": {"type": "string"},
                 "body": {"type": "string"},
-                "cc": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}, "email": {"type": "string"}}}},
+                "cc": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {"name": {"type": "string"}, "email": {"type": "string"}},
+                    },
+                },
                 "attachment_paths": {
                     "type": "array",
                     "items": {"type": "string"},
@@ -683,7 +730,10 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "email_id": {"type": "string", "description": "Email containing the attachment"},
-                "blob_id": {"type": "string", "description": "Attachment blob ID (from email_attachments)"},
+                "blob_id": {
+                    "type": "string",
+                    "description": "Attachment blob ID (from email_attachments)",
+                },
                 "dest_path": {"type": "string", "description": "Local path to write the file"},
             },
             "required": ["email_id", "blob_id", "dest_path"],
@@ -724,8 +774,12 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "query": {"type": "string", "description": "Text to find, e.g. 'Guardian cadence'"},
-                "after": {"type": "string", "description": "Window start (ISO 8601; default now-30d)"},
-                "before": {"type": "string", "description": "Window end (ISO 8601; default now+365d)"},
+                "after": {
+                    "type": "string", "description": "Window start (ISO 8601; default now-30d)"
+                },
+                "before": {
+                    "type": "string", "description": "Window end (ISO 8601; default now+365d)"
+                },
                 "calendar": {"type": "string", "description": "Calendar name filter"},
                 "limit": {"type": "integer", "default": 20},
             },
@@ -740,7 +794,11 @@ TOOLS = [
             "properties": {
                 "start": {"type": "string", "description": "Start date (ISO 8601)"},
                 "end": {"type": "string", "description": "End date (ISO 8601)"},
-                "slot_minutes": {"type": "integer", "description": "Minimum slot duration in minutes", "default": 30},
+                "slot_minutes": {
+                    "type": "integer",
+                    "description": "Minimum slot duration in minutes",
+                    "default": 30,
+                },
             },
         },
     ),
@@ -1080,7 +1138,9 @@ TOOLS = [
                     "type": "string",
                     "description": "Free-text query — name, company, partial email, etc.",
                 },
-                "limit": {"type": "integer", "description": "Max contacts to return", "default": 20},
+                "limit": {
+                    "type": "integer", "description": "Max contacts to return", "default": 20
+                },
             },
             "required": ["query"],
         },
@@ -1111,7 +1171,10 @@ TOOLS = [
                 },
                 "organization": {"type": "string"},
                 "title": {"type": "string", "description": "Job title"},
-                "notes": {"type": "string", "description": "Free-text notes (vault wikilinks like [[name]] welcome)"},
+                "notes": {
+                    "type": "string",
+                    "description": "Free-text notes (vault wikilinks like [[name]] welcome)",
+                },
             },
             "required": ["name"],
         },

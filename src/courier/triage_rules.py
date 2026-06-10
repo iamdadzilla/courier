@@ -164,7 +164,9 @@ def _parse_rules(data: dict[str, Any]) -> TriageRuleset:
         addr_lower = addr.lower()
         classification = cfg.get("classification", "bulk")
         if classification not in VALID_CLASSIFICATIONS:
-            raise ValueError(f"Invalid classification '{classification}' in sender override '{addr}'")
+            raise ValueError(
+                f"Invalid classification '{classification}' in sender override '{addr}'"
+            )
         overrides[addr_lower] = SenderOverride(
             address=addr_lower,
             classification=classification,

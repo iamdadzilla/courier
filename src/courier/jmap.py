@@ -6,7 +6,6 @@ just enough of RFC 8620/8621 to be a complete email client — no more.
 
 from __future__ import annotations
 
-import asyncio
 import html as _html
 import re
 from dataclasses import dataclass, field, fields
@@ -16,7 +15,6 @@ from typing import Any
 import httpx
 
 from .config import AccountConfig
-
 
 # ── v0.5.2: HTML email body support ─────────────────────────────────
 
@@ -151,7 +149,9 @@ class Email:
         result: dict[str, Any] = {
             "id": self.id,
             "thread_id": self.thread_id,
-            "from": f"{self.from_name} <{self.from_address}>" if self.from_name else self.from_address,
+            "from": (
+                f"{self.from_name} <{self.from_address}>" if self.from_name else self.from_address
+            ),
             "to": self.to,
             "subject": self.subject,
             "date": self.date,
@@ -559,7 +559,8 @@ class JMAPClient:
         """Walk JMAP bodyStructure tree looking for text/calendar MIME parts."""
         if not structure:
             return False
-        if (structure.get("type", "") + "/" + structure.get("subtype", "")).lower() == "text/calendar":
+        mime = (structure.get("type", "") + "/" + structure.get("subtype", "")).lower()
+        if mime == "text/calendar":
             return True
         # JMAP also uses a flat "type" field like "text/calendar" in some implementations
         if structure.get("type", "").lower() == "text/calendar":
@@ -2013,7 +2014,9 @@ class JMAPClient:
 
     # ── Blob (attachment) operations ────────────────────────────────
 
-    async def download_blob(self, blob_id: str, content_type: str = "application/octet-stream", name: str = "") -> bytes:
+    async def download_blob(
+        self, blob_id: str, content_type: str = "application/octet-stream", name: str = ""
+    ) -> bytes:
         """Download raw bytes for a blob (attachment).
 
         Uses the JMAP downloadUrl template — substitutes {accountId}, {blobId},
@@ -2032,7 +2035,9 @@ class JMAPClient:
         resp.raise_for_status()
         return resp.content
 
-    async def upload_blob(self, data: bytes, content_type: str = "application/octet-stream") -> dict[str, Any]:
+    async def upload_blob(
+        self, data: bytes, content_type: str = "application/octet-stream"
+    ) -> dict[str, Any]:
         """Upload raw bytes as a blob. Returns the JMAP upload response with blobId, type, size.
 
         Uses the JMAP uploadUrl template — substitutes {accountId}.

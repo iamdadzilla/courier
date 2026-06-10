@@ -10,81 +10,17 @@
 # ──────────────────────────────────────────────────────────────────
 
 releases:
-  v0.5:
-    target: 2026-05-08
-    theme: Retire Fantastical
-    features:
-      - tool: calendar_update
-        area: calendar
-        notes: Update existing event fields (summary, start, end, location, description, attendees, show_as)
-      - tool: calendar_delete
-        area: calendar
-      - tool: calendar_move
-        area: calendar
-        notes: Move event across calendars on the primary account
-      - tool: courier_roadmap
-        area: infra
-        notes: Auto-regenerate Tech/Courier/courier-roadmap.md via GH Action + launchd bridge
-      - area: calendar
-        label: iTIP REPLY probe
-        notes: Probe documented Fastmail doesn't auto-send; Phase C.2 (Courier-built REPLY) deferred
-
-  v0.5.1:
-    target: 2026-04-22 (shipped — emergency)
-    theme: Inbox overflow fix
-    features:
-      - tool: email_inbox
-        area: email
-        notes: Default body is now a 200-char snippet; opt-in body_mode='none' skips bodies entirely. Cuts 50-email payload ~25%. Incident 2026-04-22 showed silent overflow in sweep.
-        issue: 25
-
-  v0.5.2:
-    target: 2026-04-22 (shipped)
-    theme: HTML email body
-    features:
-      - area: email
-        label: content_type="text/html" on all four write tools
-        notes: email_send / email_reply / email_forward / email_draft with auto-generated plain-text fallback + HTML-aware reply quoting
-        issue: 12
-
-  v0.5.3:
-    target: 2026-04-28
-    theme: Client-LLM guidance + saturation signal + release automation
-    features:
-      - area: infra
-        label: MCP Server(instructions=...) + per-tool description audit
-        notes: Move design principles (triage-first, email_read for deep-read, sent-since for cross-ref, etc.) into the MCP manifest so fresh clients pick them up without config. Audit each tool description against the v0.5.2/0.5.2.1 surface.
-        issue: 28
-      - area: email
-        label: email_inbox saturation signal + default limit 50→100
-        notes: Add `_meta` block ({returned, limit, saturated, oldest_date}) to email_inbox response. Raise default limit 50→100. Backward-compatible — callers ignoring _meta see unchanged shape (just an extra top-level key).
-        issue: 31
-      - area: infra
-        label: PyPI release workflow on tag push
-        notes: New .github/workflows/publish.yml. Builds sdist+wheel and publishes to PyPI via Trusted Publishing (OIDC, no token in repo) when a `v*` tag is pushed. One-time PyPI-side configuration of the trusted publisher required outside this plan.
-
-  v0.5.4:
+  v0.9:
     target: TBD
-    theme: Library mode (Python API surface)
-    features:
-      - area: infra
-        label: courier.Client — synchronous Python API for in-process consumers
-        notes: Sync Client + flat Email dataclass at the package root. Wraps the existing async JMAP client and shares the watermark DB. Unblocks Documents/email-triage/ launchd script (15-min cadence) so it doesn't have to shell out to the CLI or run MCP. Surface limited to read + tag + archive + mark-read; no CalDAV, no send/draft.
-
-  v0.6:
-    target: 2026-05-15
     theme: Reliability / CI
     features:
-      - area: calendar
-        label: Per-occurrence recurrence editing (RECURRENCE-ID overrides)
-        notes: Deferred from v0.5.3 — needs its own design doc. Touches CalDAV PUT of master VCALENDAR with override VEVENTs (RECURRENCE-ID), EXDATE for delete-one, and interaction with iTIP REPLY for occurrence-specific RSVPs.
       - area: infra
         label: Fake JMAP harness + replay mode
       - area: infra
         label: Exponential backoff on JMAP/CalDAV network errors
 
-  v0.7:
-    target: 2026-05-22
+  v0.10:
+    target: TBD
     theme: Docs / first-run polish
     features:
       - area: infra
@@ -93,7 +29,7 @@ releases:
         label: courier setup UX improvements
 
   v1.0:
-    target: 2026-05-29
+    target: TBD
     theme: Public announcement
     features:
       - area: infra
@@ -102,6 +38,11 @@ releases:
 # Out-of-release standing intentions — enhancement-labeled, no target.
 # These surface in the roadmap as 💡 rows, not 📋.
 enhancements:
+  - area: calendar
+    label: Per-occurrence recurrence editing (RECURRENCE-ID overrides)
+    issue: 50
+  - area: calendar
+    label: iTIP REQUEST follow-ups — SEQUENCE bump on update, CANCEL on delete
   - area: email
     label: Triage calibration wizard
     issue: 5

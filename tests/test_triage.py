@@ -107,7 +107,8 @@ class TestBulkDetection:
 class TestUrgentDetection:
     @pytest.mark.parametrize(
         "keyword",
-        ["URGENT", "ASAP", "emergency", "critical", "deadline", "by EOD", "time-sensitive", "immediate"],
+        ["URGENT", "ASAP", "emergency", "critical", "deadline", "by EOD",
+         "time-sensitive", "immediate"],
     )
     def test_urgency_keywords_in_subject(self, keyword):
         e = make_email(subject=f"Need this {keyword}", body_text="Plain body.")
@@ -184,7 +185,9 @@ class TestActionableDetection:
         assert classify_email(e).classification == ACTIONABLE
 
     def test_ics_in_subject(self):
-        e = make_email(subject="event.ics attached", body_text="See attached.", preview="event.ics attached")
+        e = make_email(
+            subject="event.ics attached", body_text="See attached.", preview="event.ics attached"
+        )
         assert classify_email(e).classification == ACTIONABLE
 
     def test_in_reply_to_thread(self):
@@ -243,7 +246,7 @@ class TestClassifyBatch:
         emails = [
             make_email(id="1", from_address="noreply@spam.com"),
             make_email(id="2", subject="URGENT help", body_text="No question."),
-            make_email(id="3", body_text="Can you help?"),  # alice@example.com is known → needs_reply
+            make_email(id="3", body_text="Can you help?"),  # alice is known → needs_reply
             make_email(id="4", body_text="Just FYI.", in_reply_to=None, is_flagged=False,
                        from_address="unknown@other.com"),
         ]

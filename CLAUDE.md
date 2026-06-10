@@ -10,7 +10,7 @@ Three entry points:
 
 - `courier` — CLI (`src/courier/cli.py:main`, `[project.scripts]`)
 - `courier-mcp` — MCP server over stdio (`src/courier/server.py:main`, `[project.scripts]`)
-- `courier.client.Client` — sync in-process library (`src/courier/client.py`), built for the `Documents/email-triage/` launchd script that runs every 15 minutes and needs to read/label/archive without shelling out to the CLI or hosting an MCP server. Narrow surface: read + label + archive + mark-read. No CalDAV, no send/draft.
+- `courier.client.Client` — sync in-process library (`src/courier/client.py`), built for the email-triage launchd script (private repo `github.com/iamdadzilla/email-triage`, checked out at `~/Repos/email-triage`) that runs every 15 minutes and needs to read/label/archive without shelling out to the CLI or hosting an MCP server. Narrow surface: read + label + archive + mark-read. No CalDAV, no send/draft.
 
 ## Commands
 
@@ -47,8 +47,8 @@ The codebase is a flat package under `src/courier/`. The dependency graph runs o
 ### Layers
 
 1. **Protocol clients** (`jmap.py`, `cal.py`)
-   - `JMAPClient` implements just enough of RFC 8620/8621 to be a complete email client: session discovery, Email/get, Email/query, Email/set, Mailbox/get, blob download/upload.
-   - `Email` (in `jmap.py`) and `Event` (in `cal.py`) are **context-window-optimized** dataclasses — flat, agent-shaped representations with a `summary()`/`summary_dict()` method for token-efficient serialization. They are **not** MIME trees or VObject graphs.
+   - `JMAPClient` implements just enough of RFC 8620/8621 to be a complete email client: session discovery, Email/get, Email/query, Email/set, Mailbox/get, blob download/upload, Identity/get (RFC 8621 §6.1), and JMAP Contacts (RFC 9610/9553 ContactCard, read + write).
+   - `Email`, `Draft`, and `Contact` (in `jmap.py`) and `Event` (in `cal.py`) are **context-window-optimized** dataclasses — flat, agent-shaped representations with a `summary()`/`summary_dict()` method for token-efficient serialization. They are **not** MIME trees or VObject graphs.
    - `CalDAVClient` bypasses python-caldav's broken Fastmail principal discovery by doing a raw PROPFIND on the calendar-home-set URL. If you touch CalDAV setup, preserve this — it's intentional.
 
 2. **Persistence** (`state.py`)
@@ -66,7 +66,7 @@ The codebase is a flat package under `src/courier/`. The dependency graph runs o
    - `db_path` defaults to `~/.config/courier/courier.db`.
 
 5. **Surfaces** (`cli.py`, `server.py`, `client.py`)
-   - `server.py` defines the MCP tool surface (see README for the current ~30-tool table) and uses module-level singletons (`_config`, `_jmap`, `_caldav`, `_state`) lazily initialized on first use. The MCP tool names are the public API — renaming them is a breaking change for anyone who has added Courier to their Claude/agent config.
+   - `server.py` defines the MCP tool surface (see README for the current ~37-tool table) and uses module-level singletons (`_config`, `_jmap`, `_caldav`, `_state`) lazily initialized on first use. The MCP tool names are the public API — renaming them is a breaking change for anyone who has added Courier to their Claude/agent config.
    - `server._ensure_list()` exists because some MCP runtimes (e.g. Cowork) serialize arrays as JSON strings. Keep the coercion when adding new batch tools.
    - `client.py` runs one private `asyncio` event loop per `Client` instance, reusing the underlying httpx session across calls. Lazy connect (no network at construction); `status()` is the one method that deliberately attempts the connect and swallows failures into a `False` flag. Reads/writes the same `courier.db` watermark rows the MCP server uses — library and MCP runs don't double-fetch.
 
@@ -81,6 +81,10 @@ The codebase is a flat package under `src/courier/`. The dependency graph runs o
 - All-day events use `VALUE=DATE` (RFC 5545 §3.6.1). `server.calendar_create` sniffs `"T" not in raw_start` to decide all-day vs. timed; `cal.create_event(all_day=True)` is the underlying flag. Don't route bare-date strings through `datetime.fromisoformat`.
 - `Email.has_calendar_invite` is populated by walking JMAP `bodyStructure` for `text/calendar` parts and is consumed by the `requires_calendar_invite` triage guard and the `calendar-invite-mime` default rule.
 - **Calendar output is local-time, not UTC.** The MCP layer passes `account.timezone` (default `America/Chicago`) into `Event.summary_dict(local_tz=...)`. Any new calendar tool that returns events must thread `local_tz` through — emitting UTC strings is a regression users will notice immediately.
+- **Calendar input has two distinct normalizers — don't conflate them.** `_to_utc_input` (v0.8.1, #53) is for *user-supplied* datetimes: offset-bearing → `astimezone(utc)`, naive → interpreted in `account.timezone`. `_normalize_dt` is for *server* data, where naive means UTC. New code accepting datetimes from tool arguments must go through `_to_utc_input`.
+- **An attendee event is an outward-facing send.** Since v0.8.0 (#48), `calendar_create(attendees=…)` emails real iTIP REQUEST invitations by default (Fastmail sends nothing on its own — probe-verified). Invitation failure goes in `notify_status`, never an exception — the local create is authoritative. Same pattern as `calendar_rsvp`'s iTIP REPLY (`_rsvp_with_notification` / `_send_event_invitations` in `server.py`).
+- **Identity resolution is loud.** `_resolve_identity` (v0.7.0, #47) matches `from` case-insensitively against Fastmail identities and raises a ValueError naming the valid ones on a miss — never a silent fallback to the primary. The From header and `EmailSubmission.identityId` must resolve from the same lookup or Fastmail rewrites the sender.
+- **iCalendar data must be unfolded before line-matching.** RFC 5545 §3.1 folds long lines; `_unfold_ical_lines` runs before any walk/regex over raw ical (#45, #46). Skipping it corrupts fields or silently misses ATTENDEE/ORGANIZER lines.
 - `free_busy` respects working hours and splits multi-day gaps at day boundaries (default Mon–Fri 09:00–17:00 local; CHANGELOG 0.2.0).
 
 ## Testing notes
@@ -96,7 +100,7 @@ The codebase is a flat package under `src/courier/`. The dependency graph runs o
 
 - Don't introduce a provider abstraction for a second provider that doesn't exist yet. `AccountConfig.provider` is a string and `cal.py` already branches on `"fastmail"` for URL auto-build — that's the pattern to extend.
 - Don't add fallback strategies (HTML-to-text scraping, IMAP fallback, etc.) on your own initiative. Fail fast and loud; the surrounding user instructions in `~/.claude/CLAUDE.md` explicitly prohibit silent fallbacks.
-- Don't add triage classification inside `client.py`. The only consumer (the `Documents/email-triage/` launchd script) has its own YAML rules engine; running Courier's classifier there would be wasted cycles. `Email.classification` / `confidence` returned from the library are always `"unknown"` / `0.0` by design.
+- Don't add triage classification inside `client.py`. The only consumer (the email-triage launchd script, private repo at `~/Repos/email-triage`) has its own YAML rules engine; running Courier's classifier there would be wasted cycles. `Email.classification` / `confidence` returned from the library are always `"unknown"` / `0.0` by design.
 - Don't hand-edit `docs/ROADMAP.md`. It's regenerated by `roadmap.py` every 15 minutes — your edits will be overwritten. Source of truth is `docs/roadmap-planned.yaml` + `CHANGELOG.md`.
 
 ## Git workflow

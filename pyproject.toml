@@ -37,6 +37,12 @@ dev = [
     "ruff>=0.4",
 ]
 
+[project.urls]
+Homepage = "https://github.com/iamdadzilla/courier"
+Repository = "https://github.com/iamdadzilla/courier"
+Changelog = "https://github.com/iamdadzilla/courier/blob/main/CHANGELOG.md"
+Issues = "https://github.com/iamdadzilla/courier/issues"
+
 [project.scripts]
 courier = "courier.cli:main"
 courier-mcp = "courier.server:main"
