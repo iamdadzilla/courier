@@ -713,6 +713,26 @@ TOOLS = [
         },
     ),
     Tool(
+        name="calendar_search",
+        description=(
+            "Find events by text — case-insensitive match across summary, "
+            "location, and description. Use when you don't know the date "
+            "('find the Guardian cadence call'). Default window: 30 days "
+            "back to 365 days ahead."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Text to find, e.g. 'Guardian cadence'"},
+                "after": {"type": "string", "description": "Window start (ISO 8601; default now-30d)"},
+                "before": {"type": "string", "description": "Window end (ISO 8601; default now+365d)"},
+                "calendar": {"type": "string", "description": "Calendar name filter"},
+                "limit": {"type": "integer", "default": 20},
+            },
+            "required": ["query"],
+        },
+    ),
+    Tool(
         name="calendar_free",
         description="Find free time slots in a date range.",
         inputSchema={
@@ -1401,6 +1421,18 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
             events = cal.get_events(
                 start=start, end=end,
                 calendar_name=arguments.get("calendar"),
+            )
+            return _text([e.summary_dict(local_tz=cal.local_tz) for e in events])
+
+        elif name == "calendar_search":
+            cal = _get_caldav()
+            start = datetime.fromisoformat(arguments["after"]) if "after" in arguments else None
+            end = datetime.fromisoformat(arguments["before"]) if "before" in arguments else None
+            events = cal.search_events(
+                query=arguments["query"],
+                start=start, end=end,
+                calendar_name=arguments.get("calendar"),
+                limit=arguments.get("limit", 20),
             )
             return _text([e.summary_dict(local_tz=cal.local_tz) for e in events])
 
