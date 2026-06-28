@@ -14,6 +14,27 @@ from .jmap import Email
 WATCH_WATERMARK_PREFIX = "watch:"
 
 
+def parse_sse_frames(buffer: str) -> tuple[list[str], str]:
+    """Split accumulated SSE text into (data_payloads, remaining_buffer).
+
+    SSE frames are separated by a blank line. Within a frame, ``data:`` lines
+    carry the payload and ``:`` comment lines (heartbeats) are ignored. Returns
+    the joined payloads of every complete frame plus any trailing partial frame
+    still being received.
+    """
+    payloads: list[str] = []
+    while "\n\n" in buffer:
+        frame, buffer = buffer.split("\n\n", 1)
+        data_lines = [
+            line[len("data:"):].lstrip()
+            for line in frame.splitlines()
+            if line.startswith("data:")
+        ]
+        if data_lines:
+            payloads.append("\n".join(data_lines))
+    return payloads, buffer
+
+
 @dataclass
 class WatchFilter:
     """Decides whether an email should fire the handler.
