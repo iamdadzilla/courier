@@ -7,6 +7,7 @@ docs/superpowers/specs/2026-06-28-courier-jmap-push-watch-design.md.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import subprocess
 from collections.abc import Callable
@@ -120,3 +121,79 @@ class ExecDispatcher:
     def reap(self) -> None:
         """Drop child handles whose process has exited (poll() reaps it)."""
         self._children = [p for p in self._children if p.poll() is None]
+
+
+class EmailWatcher:
+    """Holds a JMAP push connection and fires the dispatcher on matching mail.
+
+    Dedup is two-layer: a persisted watermark (date + id, in the shared
+    ``watermarks`` table under a ``watch:<recipient>`` key) gates across
+    restarts, and an in-memory seen-set gates re-delivery within a session.
+    The seen-set is seeded from the persisted watermark id so the boundary
+    email is never re-fired after a restart.
+    """
+
+    def __init__(
+        self,
+        client,
+        state,
+        account_id: str,
+        watch_filter: WatchFilter,
+        dispatcher,
+        ping: int = 30,
+        backoff_max: float = 60.0,
+    ):
+        self.client = client
+        self.state = state
+        self.account_id = account_id
+        self.filter = watch_filter
+        self.dispatcher = dispatcher
+        self.ping = ping
+        self.backoff_max = backoff_max
+        self._seen: set[str] = set()
+        self._stop = asyncio.Event()
+        wm = self.state.get_watermark(account_id, self._wm_key)
+        if wm and wm.last_seen_email_id:
+            self._seen.add(wm.last_seen_email_id)
+
+    @property
+    def _wm_key(self) -> str:
+        return f"{WATCH_WATERMARK_PREFIX}{self.filter.recipient.lower()}"
+
+    def _watermark_date(self) -> str | None:
+        wm = self.state.get_watermark(self.account_id, self._wm_key)
+        return wm.last_seen_date if wm else None
+
+    async def _fetch_delta(self) -> list[Email]:
+        inbox_id = await self.client.get_mailbox_id("inbox")
+        return await self.client.search_emails(
+            mailbox_id=inbox_id, after=self._watermark_date(), limit=100
+        )
+
+    def _process(self, emails: list[Email]) -> list[Email]:
+        dispatched: list[Email] = []
+        current = self._watermark_date()
+        newest_date, newest_id = current, ""
+        for email in sorted(emails, key=lambda e: e.date):
+            # Advance the high-water mark past every email seen, matched or
+            # not, so non-matching mail is never refetched.
+            if newest_date is None or email.date >= newest_date:
+                newest_date, newest_id = email.date, email.id
+            if email.id in self._seen:
+                continue
+            if not self.filter.matches(email):
+                continue
+            self._seen.add(email.id)
+            self.dispatcher.dispatch(email, self.filter.recipient)
+            dispatched.append(email)
+        if newest_date and newest_date != current:
+            self.state.set_watermark(
+                self.account_id, self._wm_key, newest_date, newest_id
+            )
+        return dispatched
+
+    async def _handle_wake(self) -> list[Email]:
+        return self._process(await self._fetch_delta())
+
+    def stop(self) -> None:
+        self._stop.set()

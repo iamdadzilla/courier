@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import subprocess
 
+from courier.state import StateStore
 from courier.watch import (
+    EmailWatcher,
     ExecDispatcher,
     WatchFilter,
     backoff_delay,
@@ -150,3 +152,99 @@ class TestExecDispatcher:
         d.dispatch(make_email(), matched_recipient="x@y.com")  # spawns `finished`
         d.dispatch(make_email(), matched_recipient="x@y.com")  # reaps `finished`, spawns `alive`
         assert d._children == [alive]
+
+
+class _FakeDispatcher:
+    def __init__(self):
+        self.fired = []
+
+    def dispatch(self, email, matched_recipient):
+        self.fired.append(email.id)
+
+
+class _FakeClient:
+    """Stands in for JMAPClient: records search args, returns canned emails."""
+
+    def __init__(self, emails):
+        self._emails = emails
+        self.search_calls = []
+
+    async def get_mailbox_id(self, role="inbox"):
+        return "inbox-id"
+
+    async def search_emails(self, mailbox_id=None, after=None, limit=50):
+        self.search_calls.append({"mailbox_id": mailbox_id, "after": after, "limit": limit})
+        return list(self._emails)
+
+
+def _watcher(client, state, dispatcher, recipient="claude@hi-team.net", allowlist=None):
+    return EmailWatcher(
+        client=client,
+        state=state,
+        account_id="test-account",
+        watch_filter=WatchFilter(recipient=recipient, sender_allowlist=allowlist),
+        dispatcher=dispatcher,
+    )
+
+
+class TestEmailWatcherProcess:
+    async def test_fires_matching_and_advances_watermark(self, tmp_path):
+        state = StateStore(tmp_path / "c.db")
+        e = make_email(id="m-1", to=["claude@hi-team.net"], date="2026-06-28T10:00:00Z")
+        client, disp = _FakeClient([e]), _FakeDispatcher()
+        w = _watcher(client, state, disp)
+
+        fired = await w._handle_wake()
+
+        assert [x.id for x in fired] == ["m-1"]
+        assert disp.fired == ["m-1"]
+        wm = state.get_watermark("test-account", "watch:claude@hi-team.net")
+        assert wm.last_seen_date == "2026-06-28T10:00:00Z"
+        assert wm.last_seen_email_id == "m-1"
+
+    async def test_ignores_non_matching(self, tmp_path):
+        state = StateStore(tmp_path / "c.db")
+        e = make_email(id="m-2", to=["someone@else.com"])
+        client, disp = _FakeClient([e]), _FakeDispatcher()
+        w = _watcher(client, state, disp)
+
+        fired = await w._handle_wake()
+
+        assert fired == []
+        assert disp.fired == []
+
+    async def test_seen_set_dedups_within_session(self, tmp_path):
+        state = StateStore(tmp_path / "c.db")
+        e = make_email(id="m-3", to=["claude@hi-team.net"], date="2026-06-28T11:00:00Z")
+        client, disp = _FakeClient([e]), _FakeDispatcher()
+        w = _watcher(client, state, disp)
+
+        await w._handle_wake()
+        await w._handle_wake()  # same email returned again (overlapping query)
+
+        assert disp.fired == ["m-3"]  # fired exactly once
+
+    async def test_restart_does_not_refire_watermark_email(self, tmp_path):
+        state = StateStore(tmp_path / "c.db")
+        state.set_watermark("test-account", "watch:claude@hi-team.net",
+                            "2026-06-28T12:00:00Z", "m-4")
+        boundary = make_email(id="m-4", to=["claude@hi-team.net"], date="2026-06-28T12:00:00Z")
+        client, disp = _FakeClient([boundary]), _FakeDispatcher()
+        w = _watcher(client, state, disp)  # fresh seen-set, seeded from watermark
+
+        fired = await w._handle_wake()
+
+        assert fired == []
+        assert disp.fired == []
+
+    async def test_fetch_delta_queries_inbox_from_watermark(self, tmp_path):
+        state = StateStore(tmp_path / "c.db")
+        state.set_watermark("test-account", "watch:claude@hi-team.net",
+                            "2026-06-28T09:00:00Z", "m-prev")
+        client, disp = _FakeClient([]), _FakeDispatcher()
+        w = _watcher(client, state, disp)
+
+        await w._fetch_delta()
+
+        assert client.search_calls[0]["mailbox_id"] == "inbox-id"
+        assert client.search_calls[0]["after"] == "2026-06-28T09:00:00Z"
