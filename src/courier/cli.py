@@ -23,6 +23,7 @@ import asyncio
 import getpass
 import json
 import os
+import signal
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -31,6 +32,7 @@ from .config import AccountConfig, CourierConfig, get_config_dir
 from .jmap import JMAPClient
 from .state import StateStore
 from .triage import classify_batch
+from .watch import build_watcher
 
 
 def _print_json(data):
@@ -733,6 +735,41 @@ async def cmd_status(args):
     state.close()
 
 
+async def cmd_watch(args):
+    """Long-lived JMAP push listener — runs --exec on matching new mail."""
+    config = CourierConfig.load()
+    account = config.get_account()
+    state = StateStore(config.db_path)
+    client = JMAPClient(account)
+    await client.connect()
+
+    watcher = build_watcher(
+        client=client,
+        state=state,
+        account_id=account.account_id,
+        to=args.to,
+        from_allow=args.from_allow,
+        exec_cmd=args.exec,
+        ping=args.ping,
+        backoff_max=args.backoff_max,
+    )
+
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(sig, watcher.stop)
+
+    print(
+        f"courier watch: listening for mail to {args.to} "
+        f"(allowlist={args.from_allow or 'any'}) → {args.exec}"
+    )
+    try:
+        await watcher.run()
+    finally:
+        await client.close()
+        state.close()
+        print("courier watch: stopped")
+
+
 async def cmd_mailboxes(args):
     """List mailboxes."""
     config = CourierConfig.load()
@@ -1005,6 +1042,17 @@ def main():
     # status
     sub.add_parser("status", help="Connection status")
 
+    # watch (JMAP push)
+    p = sub.add_parser("watch", help="Long-lived push listener; runs a command on new mail")
+    p.add_argument("--to", required=True, help="Recipient address to match (To/Cc)")
+    p.add_argument("--from-allow", dest="from_allow",
+                   help="Comma-separated sender allowlist (default: any sender)")
+    p.add_argument("--exec", required=True,
+                   help="Command to run on match (argv-split, no shell)")
+    p.add_argument("--ping", type=int, default=30, help="Requested SSE heartbeat seconds")
+    p.add_argument("--backoff-max", dest="backoff_max", type=float, default=60.0,
+                   help="Reconnect backoff ceiling in seconds")
+
     args = parser.parse_args()
 
     # Trampoline ``--config-dir`` through ``COURIER_CONFIG_DIR`` so every
@@ -1047,6 +1095,7 @@ def main():
         "reply": cmd_reply,
         "test-cleanup": cmd_test_cleanup,
         "status": cmd_status,
+        "watch": cmd_watch,
     }
 
     asyncio.run(cmd_map[args.command](args))

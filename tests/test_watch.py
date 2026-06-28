@@ -11,6 +11,7 @@ from courier.watch import (
     WatchFilter,
     backoff_delay,
     build_event_source_url,
+    build_watcher,
     parse_sse_frames,
 )
 from tests.conftest import make_email
@@ -301,3 +302,28 @@ class TestEmailWatcherListen:
 
         assert await w.listen(empty()) is False
         assert await w.listen(one_heartbeat()) is True
+
+
+class TestBuildWatcher:
+    async def test_wires_filter_and_dispatcher(self, tmp_path, account):
+        state = StateStore(tmp_path / "c.db")
+        client = _FakeClient([])
+        w = build_watcher(
+            client=client,
+            state=state,
+            account_id="test-account",
+            to="claude@hi-team.net",
+            from_allow="alice@example.com, bob@example.com",
+            exec_cmd="/bin/handler --json",
+        )
+        assert w.filter.recipient == "claude@hi-team.net"
+        assert w.filter.sender_allowlist == ["alice@example.com", "bob@example.com"]
+        assert w.dispatcher.command == ["/bin/handler", "--json"]
+
+    async def test_no_allowlist_when_blank(self, tmp_path):
+        state = StateStore(tmp_path / "c.db")
+        w = build_watcher(
+            client=_FakeClient([]), state=state, account_id="a",
+            to="x@y.com", from_allow=None, exec_cmd="/bin/h",
+        )
+        assert w.filter.sender_allowlist is None

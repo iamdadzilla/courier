@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import shlex
 import subprocess
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
@@ -260,3 +261,32 @@ class EmailWatcher:
 
     def stop(self) -> None:
         self._stop.set()
+
+
+def build_watcher(
+    client: JMAPClient,
+    state: StateStore,
+    account_id: str,
+    to: str,
+    from_allow: str | None,
+    exec_cmd: str,
+    ping: int = 30,
+    backoff_max: float = 60.0,
+) -> EmailWatcher:
+    """Assemble an EmailWatcher from CLI-shaped arguments (no network)."""
+    allowlist = (
+        [a.strip() for a in from_allow.split(",") if a.strip()]
+        if from_allow
+        else None
+    )
+    watch_filter = WatchFilter(recipient=to, sender_allowlist=allowlist)
+    dispatcher = ExecDispatcher(command=shlex.split(exec_cmd))
+    return EmailWatcher(
+        client=client,
+        state=state,
+        account_id=account_id,
+        watch_filter=watch_filter,
+        dispatcher=dispatcher,
+        ping=ping,
+        backoff_max=backoff_max,
+    )
