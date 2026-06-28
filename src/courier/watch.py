@@ -14,6 +14,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+import httpx
+
 from .jmap import Email, JMAPClient
 from .state import StateStore
 
@@ -204,6 +206,43 @@ class EmailWatcher:
 
     async def _handle_wake(self) -> list[Email]:
         return self._process(await self._fetch_delta())
+
+    async def listen(self, lines) -> None:
+        """Consume an SSE text-chunk stream, firing one wake per data frame."""
+        buffer = ""
+        async for chunk in lines:
+            buffer += chunk
+            payloads, buffer = parse_sse_frames(buffer)
+            for _ in payloads:
+                await self._handle_wake()
+            if self._stop.is_set():
+                return
+
+    def _event_source_url(self) -> str:
+        template = self.client.session.event_source_url
+        if not template:
+            raise RuntimeError(
+                "Server does not advertise a JMAP eventSourceUrl — push unavailable"
+            )
+        return build_event_source_url(template, ping=self.ping)
+
+    async def run(self) -> None:
+        """Connect, catch up, listen; reconnect with backoff. Network glue."""
+        attempt = 0
+        while not self._stop.is_set():
+            try:
+                url = self._event_source_url()
+                async with self.client.event_source_stream(url) as resp:
+                    resp.raise_for_status()
+                    attempt = 0
+                    # Catch-up on (re)connect so drops never lose mail.
+                    await self._handle_wake()
+                    await self.listen(resp.aiter_text())
+            except (httpx.HTTPError, asyncio.TimeoutError):
+                if self._stop.is_set():
+                    break
+                await asyncio.sleep(backoff_delay(attempt, cap=self.backoff_max))
+                attempt += 1
 
     def stop(self) -> None:
         self._stop.set()

@@ -261,3 +261,29 @@ class TestEmailWatcherProcess:
         assert wm is not None
         assert wm.last_seen_date == "2026-06-28T13:00:00Z"
         assert wm.last_seen_email_id == "m-x"
+
+
+class TestEmailWatcherListen:
+    async def test_each_data_frame_triggers_one_wake(self, tmp_path):
+        state = StateStore(tmp_path / "c.db")
+        client, disp = _FakeClient([]), _FakeDispatcher()
+        w = _watcher(client, state, disp)
+
+        wakes = []
+
+        async def counting_wake():
+            wakes.append(1)
+            return []
+
+        w._handle_wake = counting_wake  # type: ignore[assignment]
+
+        async def fake_sse():
+            # one comment heartbeat (no wake), then two data frames, split mid-frame
+            yield ": ping\n\n"
+            yield "data: {\"changed\":1}\n\n"
+            yield "data: {\"chan"
+            yield "ged\":2}\n\n"
+
+        await w.listen(fake_sse())
+
+        assert sum(wakes) == 2  # heartbeat ignored; two data frames → two wakes
