@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 import subprocess
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from .jmap import Email
@@ -92,13 +92,18 @@ class ExecDispatcher:
     ``shell=True``), so sender-controlled fields are never interpolated into a
     shell string. Context is handed to the child as environment variables —
     which the handler must treat as untrusted (see spec, "Untrusted env
-    values"). The ``runner`` seam exists for tests.
+    values"). Dispatch is fire-and-forget (non-blocking) so a slow handler
+    cannot stall the listener; finished children are reaped on the next
+    dispatch and on ``reap()`` so the long-lived daemon accumulates no zombies.
+    The ``runner`` seam exists for tests.
     """
 
     command: list[str]
     runner: Callable[..., Any] = subprocess.Popen
+    _children: list[Any] = field(default_factory=list, repr=False)
 
     def dispatch(self, email: Email, matched_recipient: str) -> None:
+        self.reap()
         env = {
             **os.environ,
             "COURIER_EMAIL_ID": email.id,
@@ -108,4 +113,10 @@ class ExecDispatcher:
             "COURIER_TO": matched_recipient,
             "COURIER_DATE": email.date,
         }
-        self.runner(self.command, env=env)
+        proc = self.runner(self.command, env=env)
+        if proc is not None and hasattr(proc, "poll"):
+            self._children.append(proc)
+
+    def reap(self) -> None:
+        """Drop child handles whose process has exited (poll() reaps it)."""
+        self._children = [p for p in self._children if p.poll() is None]

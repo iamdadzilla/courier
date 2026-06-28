@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import subprocess
+
 from courier.watch import (
     ExecDispatcher,
     WatchFilter,
@@ -127,3 +129,24 @@ class TestExecDispatcher:
         )
         d.dispatch(make_email(), matched_recipient="x@y.com")
         assert captured["PATH"] == "/custom/bin"
+
+    def test_default_runner_is_popen(self):
+        d = ExecDispatcher(command=["/bin/noop"])
+        assert d.runner is subprocess.Popen
+
+    def test_reaps_finished_children(self):
+        class FakeProc:
+            def __init__(self, alive):
+                self._alive = alive
+            def poll(self):
+                return None if self._alive else 0
+
+        finished, alive = FakeProc(alive=False), FakeProc(alive=True)
+        procs = iter([finished, alive])
+        d = ExecDispatcher(
+            command=["/bin/handler"],
+            runner=lambda command, env=None: next(procs),
+        )
+        d.dispatch(make_email(), matched_recipient="x@y.com")  # spawns `finished`
+        d.dispatch(make_email(), matched_recipient="x@y.com")  # reaps `finished`, spawns `alive`
+        assert d._children == [alive]
