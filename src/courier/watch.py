@@ -7,7 +7,11 @@ docs/superpowers/specs/2026-06-28-courier-jmap-push-watch-design.md.
 
 from __future__ import annotations
 
+import os
+import subprocess
+from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 from .jmap import Email
 
@@ -78,3 +82,30 @@ class WatchFilter:
             if email.from_address.lower() not in allow:
                 return False
         return True
+
+
+@dataclass
+class ExecDispatcher:
+    """Runs a configured command per matched email.
+
+    The command is an argv list run with no shell (``subprocess.Popen`` without
+    ``shell=True``), so sender-controlled fields are never interpolated into a
+    shell string. Context is handed to the child as environment variables —
+    which the handler must treat as untrusted (see spec, "Untrusted env
+    values"). The ``runner`` seam exists for tests.
+    """
+
+    command: list[str]
+    runner: Callable[..., Any] = subprocess.Popen
+
+    def dispatch(self, email: Email, matched_recipient: str) -> None:
+        env = {
+            **os.environ,
+            "COURIER_EMAIL_ID": email.id,
+            "COURIER_THREAD_ID": email.thread_id,
+            "COURIER_FROM": email.from_address,
+            "COURIER_SUBJECT": email.subject,
+            "COURIER_TO": matched_recipient,
+            "COURIER_DATE": email.date,
+        }
+        self.runner(self.command, env=env)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from courier.watch import (
+    ExecDispatcher,
     WatchFilter,
     backoff_delay,
     build_event_source_url,
@@ -91,3 +92,38 @@ class TestBuildEventSourceURL:
         tmpl = "https://x/event/?types={types}&closeafter={closeafter}&ping={ping}"
         url = build_event_source_url(tmpl, types="EmailDelivery", ping=30)
         assert url == "https://x/event/?types=EmailDelivery&closeafter=no&ping=30"
+
+
+class TestExecDispatcher:
+    def test_passes_argv_list_and_context_env(self):
+        calls = []
+
+        def fake_runner(command, env=None):
+            calls.append((command, env))
+
+        d = ExecDispatcher(command=["/bin/handler", "--flag"], runner=fake_runner)
+        e = make_email(
+            id="m-1", thread_id="t-1", from_address="alice@example.com",
+            subject="Subject; rm -rf ~", date="2026-06-28T10:00:00Z",
+        )
+        d.dispatch(e, matched_recipient="claude@hi-team.net")
+
+        assert len(calls) == 1
+        command, env = calls[0]
+        assert command == ["/bin/handler", "--flag"]
+        assert env["COURIER_EMAIL_ID"] == "m-1"
+        assert env["COURIER_THREAD_ID"] == "t-1"
+        assert env["COURIER_FROM"] == "alice@example.com"
+        assert env["COURIER_SUBJECT"] == "Subject; rm -rf ~"
+        assert env["COURIER_TO"] == "claude@hi-team.net"
+        assert env["COURIER_DATE"] == "2026-06-28T10:00:00Z"
+
+    def test_inherits_parent_environment(self, monkeypatch):
+        monkeypatch.setenv("PATH", "/custom/bin")
+        captured = {}
+        d = ExecDispatcher(
+            command=["/bin/handler"],
+            runner=lambda command, env=None: captured.update(env),
+        )
+        d.dispatch(make_email(), matched_recipient="x@y.com")
+        assert captured["PATH"] == "/custom/bin"
