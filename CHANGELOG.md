@@ -5,6 +5,34 @@ All notable changes to Courier are documented here. Format loosely based on
 
 ## [Unreleased]
 
+### Added
+
+- **`courier watch` CLI daemon** (closes #67) — long-lived JMAP push
+  (SSE / EventSource) listener. Connects to Fastmail's JMAP event-source
+  endpoint and fires `--exec COMMAND` within ~5 s of new mail matching
+  `--to ADDRESS` (plus optional `--from-allow SENDERS` sender allowlist).
+  Command is argv-split with no shell; handler context is passed as
+  `COURIER_*` environment variables (treat as untrusted — values are
+  sender-controlled). Two-layer dedup prevents double-fires: a persisted
+  `watch:<recipient>` watermark (same SQLite `watermarks` table the MCP
+  server uses) plus an in-session seen-set. Reconnects automatically with
+  exponential backoff; catches up via `Email/query` on every reconnect so
+  no mail is missed across gaps. Intended to run always-on alongside
+  existing launchd crons on Deep Thought, replacing the responder's
+  10-minute poll.
+- **`scripts/launchd/net.jperry.courier-watch.plist.template`** — launchd
+  agent template for the watch daemon. Substitutions: `__COURIER_BIN__`,
+  `__TO__`, `__FROM_ALLOW__`, `__EXEC__`. `KeepAlive=true`; no
+  `StartInterval` (this is a persistent daemon, not a periodic job).
+
+### Migration
+
+- **Retire the responder's 10-minute poll cron at cutover.** Running both
+  the `courier watch` daemon and the old poller simultaneously
+  double-processes mail and produces duplicate drafts / replies. Unload
+  or remove the poll launchd job before (or immediately after) loading
+  `net.jperry.courier-watch`.
+
 ## [0.8.4] — 2026-06-10
 
 **Appends that never clobber.**
