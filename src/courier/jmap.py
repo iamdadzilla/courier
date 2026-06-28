@@ -6,6 +6,7 @@ just enough of RFC 8620/8621 to be a complete email client — no more.
 
 from __future__ import annotations
 
+import contextlib
 import html as _html
 import re
 from dataclasses import dataclass, field, fields
@@ -528,7 +529,9 @@ class JMAPClient:
         self.session = JMAPSession.from_session_resource(resp.json())
         return self.session
 
-    def event_source_stream(self, url: str):
+    def event_source_stream(
+        self, url: str
+    ) -> contextlib.AbstractAsyncContextManager["httpx.Response"]:
         """Open the JMAP push SSE stream. Network glue — no unit test."""
         return self._client.stream("GET", url)
 

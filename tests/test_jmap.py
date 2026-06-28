@@ -882,7 +882,10 @@ class TestSessionFromResource:
 
     def test_parses_event_source_url(self):
         s = JMAPSession.from_session_resource(self._resource())
-        assert "{types}" in s.event_source_url
+        assert s.event_source_url == (
+            "https://api.example.com/jmap/event/"
+            "?types={types}&closeafter={closeafter}&ping={ping}"
+        )
         assert s.account_id == "acct-1"
         assert s.contacts_account_id == "acct-1"
 
