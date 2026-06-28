@@ -248,3 +248,16 @@ class TestEmailWatcherProcess:
 
         assert client.search_calls[0]["mailbox_id"] == "inbox-id"
         assert client.search_calls[0]["after"] == "2026-06-28T09:00:00Z"
+
+    async def test_non_matching_still_advances_watermark(self, tmp_path):
+        state = StateStore(tmp_path / "c.db")
+        e = make_email(id="m-x", to=["someone@else.com"], date="2026-06-28T13:00:00Z")
+        client, disp = _FakeClient([e]), _FakeDispatcher()
+        w = _watcher(client, state, disp)
+
+        await w._handle_wake()
+
+        wm = state.get_watermark("test-account", "watch:claude@hi-team.net")
+        assert wm is not None
+        assert wm.last_seen_date == "2026-06-28T13:00:00Z"
+        assert wm.last_seen_email_id == "m-x"

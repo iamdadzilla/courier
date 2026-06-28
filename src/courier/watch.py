@@ -14,7 +14,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from .jmap import Email
+from .jmap import Email, JMAPClient
+from .state import StateStore
 
 WATCH_WATERMARK_PREFIX = "watch:"
 
@@ -130,16 +131,21 @@ class EmailWatcher:
     ``watermarks`` table under a ``watch:<recipient>`` key) gates across
     restarts, and an in-memory seen-set gates re-delivery within a session.
     The seen-set is seeded from the persisted watermark id so the boundary
-    email is never re-fired after a restart.
+    email is never re-fired after a restart. NOTE: this single-id restart
+    guarantee assumes JMAP's ``after=`` filter is exclusive (RFC 8621 — only
+    receivedAt strictly after the watermark is returned). If a provider
+    treats ``after=`` as inclusive, other emails sharing the exact watermark
+    timestamp could re-fire once after a restart. Verify against the provider
+    before relying on it for high-frequency same-second delivery.
     """
 
     def __init__(
         self,
-        client,
-        state,
+        client: JMAPClient,
+        state: StateStore,
         account_id: str,
         watch_filter: WatchFilter,
-        dispatcher,
+        dispatcher: ExecDispatcher,
         ping: int = 30,
         backoff_max: float = 60.0,
     ):
@@ -151,7 +157,7 @@ class EmailWatcher:
         self.ping = ping
         self.backoff_max = backoff_max
         self._seen: set[str] = set()
-        self._stop = asyncio.Event()
+        self._stop = asyncio.Event()  # consumed by the run loop (Task 7)
         wm = self.state.get_watermark(account_id, self._wm_key)
         if wm and wm.last_seen_email_id:
             self._seen.add(wm.last_seen_email_id)
@@ -183,9 +189,13 @@ class EmailWatcher:
                 continue
             if not self.filter.matches(email):
                 continue
+            # _seen grows per matched email; fine for expected volumes — revisit
+            # only if the daemon runs for months without restart.
             self._seen.add(email.id)
             self.dispatcher.dispatch(email, self.filter.recipient)
             dispatched.append(email)
+        # Watermark stores only the newest id; restart-dedup of co-timestamped
+        # mail relies on exclusive `after=` semantics (see class docstring).
         if newest_date and newest_date != current:
             self.state.set_watermark(
                 self.account_id, self._wm_key, newest_date, newest_id
