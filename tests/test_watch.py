@@ -287,3 +287,17 @@ class TestEmailWatcherListen:
         await w.listen(fake_sse())
 
         assert sum(wakes) == 2  # heartbeat ignored; two data frames → two wakes
+
+    async def test_listen_reports_liveness(self, tmp_path):
+        state = StateStore(tmp_path / "c.db")
+        w = _watcher(_FakeClient([]), state, _FakeDispatcher())
+
+        async def empty():
+            return
+            yield  # unreachable — makes this an async generator
+
+        async def one_heartbeat():
+            yield ": ping\n\n"
+
+        assert await w.listen(empty()) is False
+        assert await w.listen(one_heartbeat()) is True

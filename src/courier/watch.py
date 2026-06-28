@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import os
 import subprocess
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -207,16 +207,26 @@ class EmailWatcher:
     async def _handle_wake(self) -> list[Email]:
         return self._process(await self._fetch_delta())
 
-    async def listen(self, lines) -> None:
-        """Consume an SSE text-chunk stream, firing one wake per data frame."""
+    async def listen(self, lines: AsyncIterator[str]) -> bool:
+        """Consume an SSE text-chunk stream, firing one wake per data frame.
+
+        Returns True if any chunk (data or heartbeat) arrived — ``run`` uses
+        this to tell a live connection from an immediate drop, so backoff is
+        not reset on a dead connection that would otherwise hot-loop.
+        """
         buffer = ""
+        received = False
         async for chunk in lines:
+            received = True
             buffer += chunk
             payloads, buffer = parse_sse_frames(buffer)
             for _ in payloads:
                 await self._handle_wake()
+                if self._stop.is_set():
+                    return received
             if self._stop.is_set():
-                return
+                return received
+        return received
 
     def _event_source_url(self) -> str:
         template = self.client.session.event_source_url
@@ -230,19 +240,23 @@ class EmailWatcher:
         """Connect, catch up, listen; reconnect with backoff. Network glue."""
         attempt = 0
         while not self._stop.is_set():
+            live = False
             try:
                 url = self._event_source_url()
                 async with self.client.event_source_stream(url) as resp:
                     resp.raise_for_status()
-                    attempt = 0
                     # Catch-up on (re)connect so drops never lose mail.
                     await self._handle_wake()
-                    await self.listen(resp.aiter_text())
+                    live = await self.listen(resp.aiter_text())
             except (httpx.HTTPError, asyncio.TimeoutError):
-                if self._stop.is_set():
-                    break
-                await asyncio.sleep(backoff_delay(attempt, cap=self.backoff_max))
-                attempt += 1
+                pass  # transient network error — fall through to backoff
+            if self._stop.is_set():
+                break
+            # Reset backoff only if the stream was actually live; an immediate
+            # drop or empty close must back off to avoid hot-looping. A live
+            # stream that ends still waits backoff_delay(0)=1s before retrying.
+            attempt = 0 if live else attempt + 1
+            await asyncio.sleep(backoff_delay(attempt, cap=self.backoff_max))
 
     def stop(self) -> None:
         self._stop.set()
