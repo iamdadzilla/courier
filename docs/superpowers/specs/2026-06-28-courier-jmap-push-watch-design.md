@@ -155,8 +155,21 @@ A per-`(account_id, "watch:<recipient>")` watermark row in the existing
 `watermarks` table (date + id high-water mark), monotonic, bumped after each
 dispatch. Survives restarts: only emails newer than the watermark fire. An
 in-memory seen-set guards the same id reappearing across overlapping
-catch-up/wake queries within a single session. The `account_id`-keyed PK
-matches the multi-account schema convention in `state.py`.
+catch-up/wake queries within a single session. The seen-set is seeded at
+startup from the persisted watermark id so the boundary email is not re-fired
+after a restart. The `account_id`-keyed PK matches the multi-account schema
+convention in `state.py`.
+
+**Known limitation (restart + same-second mail).** The watermark stores only
+the *newest* id, so the restart guarantee is singular: it protects the one
+boundary email. This is sufficient because JMAP's `after=` filter is
+exclusive (RFC 8621 — only `receivedAt` strictly after the watermark is
+returned), so co-timestamped mail is excluded on the next fetch anyway. If a
+provider ever treats `after=` as inclusive, multiple emails sharing the exact
+watermark second could re-fire once after a restart. The full fix (persist all
+ids at the high-water second, or persist the whole seen-set) is deferred until
+a provider is observed to need it. Verify the provider's `after=` semantics
+before relying on this for high-frequency same-second delivery.
 
 ## Config
 
