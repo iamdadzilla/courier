@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
-from courier.watch import WatchFilter, parse_sse_frames
+from courier.watch import (
+    WatchFilter,
+    backoff_delay,
+    build_event_source_url,
+    parse_sse_frames,
+)
 from tests.conftest import make_email
 
 
@@ -66,3 +71,23 @@ class TestParseSSEFrames:
         payloads, rest = parse_sse_frames("data: a\ndata: b\n\n")
         assert payloads == ["a\nb"]
         assert rest == ""
+
+
+class TestBackoffDelay:
+    def test_exponential_growth(self):
+        assert backoff_delay(0) == 1.0
+        assert backoff_delay(1) == 2.0
+        assert backoff_delay(2) == 4.0
+
+    def test_capped(self):
+        assert backoff_delay(10, cap=60.0) == 60.0
+
+    def test_custom_base(self):
+        assert backoff_delay(2, base=0.5) == 2.0
+
+
+class TestBuildEventSourceURL:
+    def test_fills_template_placeholders(self):
+        tmpl = "https://x/event/?types={types}&closeafter={closeafter}&ping={ping}"
+        url = build_event_source_url(tmpl, types="EmailDelivery", ping=30)
+        assert url == "https://x/event/?types=EmailDelivery&closeafter=no&ping=30"

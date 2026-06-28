@@ -35,6 +35,29 @@ def parse_sse_frames(buffer: str) -> tuple[list[str], str]:
     return payloads, buffer
 
 
+def backoff_delay(attempt: int, base: float = 1.0, cap: float = 60.0) -> float:
+    """Exponential reconnect backoff for attempt N (0-indexed), capped."""
+    return min(cap, base * (2 ** attempt))
+
+
+def build_event_source_url(
+    template: str,
+    types: str = "EmailDelivery",
+    ping: int = 30,
+    closeafter: str = "no",
+) -> str:
+    """Fill the eventSourceUrl URI-template (RFC 8620 §7.3).
+
+    ``types=EmailDelivery`` so we wake only on new incoming mail, not on the
+    agent's own read/flag/move activity.
+    """
+    return (
+        template.replace("{types}", types)
+        .replace("{closeafter}", closeafter)
+        .replace("{ping}", str(ping))
+    )
+
+
 @dataclass
 class WatchFilter:
     """Decides whether an email should fire the handler.
