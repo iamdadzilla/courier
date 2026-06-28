@@ -212,9 +212,10 @@ class EmailWatcher:
     async def listen(self, lines: AsyncIterator[str]) -> bool:
         """Consume an SSE text-chunk stream, firing one wake per data frame.
 
-        Returns True if any chunk (data or heartbeat) arrived — ``run`` uses
-        this to tell a live connection from an immediate drop, so backoff is
-        not reset on a dead connection that would otherwise hot-loop.
+        Returns True if any chunk (data or heartbeat) arrived. ``run`` reads
+        the ``_got_data`` flag (also set here) rather than this return value,
+        since that flag survives the read-timeout exception path; the return
+        is retained as a directly-testable signal of stream liveness.
         """
         buffer = ""
         received = False
