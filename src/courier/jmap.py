@@ -76,6 +76,33 @@ class JMAPSession:
     # JMAP spec allows them to differ, so we discover and store each
     # explicitly. Read from primaryAccounts at connect time.
     contacts_account_id: str | None = None
+    # JMAP push: the eventSourceUrl URI-template from the session resource
+    # (RFC 8620 §7.3), with {types}/{closeafter}/{ping} placeholders. None
+    # when the server doesn't advertise SSE push.
+    event_source_url: str | None = None
+
+    @classmethod
+    def from_session_resource(cls, data: dict[str, Any]) -> "JMAPSession":
+        """Build a session from the parsed JMAP session document.
+
+        Pulls the mail account id from primaryAccounts (falling back to the
+        first listed account), the contacts account id when advertised, and
+        the eventSourceUrl template when present.
+        """
+        primary = data.get("primaryAccounts", {})
+        account_id = primary.get(
+            "urn:ietf:params:jmap:mail",
+            next(iter(data.get("accounts", {}).keys()), ""),
+        )
+        return cls(
+            api_url=data["apiUrl"],
+            download_url=data["downloadUrl"],
+            upload_url=data["uploadUrl"],
+            account_id=account_id,
+            capabilities=data.get("capabilities", {}),
+            contacts_account_id=primary.get("urn:ietf:params:jmap:contacts"),
+            event_source_url=data.get("eventSourceUrl"),
+        )
 
 
 @dataclass
@@ -498,30 +525,12 @@ class JMAPClient:
         """Discover JMAP session and capabilities."""
         resp = await self._client.get(self.account.jmap_url)
         resp.raise_for_status()
-        data = resp.json()
-
-        # Fastmail returns primaryAccounts keyed by capability URI
-        primary = data.get("primaryAccounts", {})
-        account_id = primary.get(
-            "urn:ietf:params:jmap:mail",
-            next(iter(data.get("accounts", {}).keys()), ""),
-        )
-        # Contacts may live in a separate account (per JMAP spec); on
-        # Fastmail it's usually the same one as mail, but we look it up
-        # explicitly so the code works if that ever changes. None when
-        # the account doesn't advertise the contacts capability — callers
-        # of contacts methods fail fast and loud at call time.
-        contacts_account_id = primary.get("urn:ietf:params:jmap:contacts")
-
-        self.session = JMAPSession(
-            api_url=data["apiUrl"],
-            download_url=data["downloadUrl"],
-            upload_url=data["uploadUrl"],
-            account_id=account_id,
-            capabilities=data.get("capabilities", {}),
-            contacts_account_id=contacts_account_id,
-        )
+        self.session = JMAPSession.from_session_resource(resp.json())
         return self.session
+
+    def event_source_stream(self, url: str):
+        """Open the JMAP push SSE stream. Network glue — no unit test."""
+        return self._client.stream("GET", url)
 
     async def _call(
         self,

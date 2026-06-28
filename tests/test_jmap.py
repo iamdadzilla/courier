@@ -856,3 +856,38 @@ class TestConnectDiscoversContactsAccount:
 
         session = await client.connect()
         assert session.contacts_account_id is None
+
+
+class TestSessionFromResource:
+    """JMAPSession.from_session_resource parses the JMAP session document."""
+
+    def _resource(self, **overrides):
+        data = {
+            "apiUrl": "https://api.example.com/jmap/api/",
+            "downloadUrl": "https://api.example.com/jmap/download/",
+            "uploadUrl": "https://api.example.com/jmap/upload/",
+            "eventSourceUrl": (
+                "https://api.example.com/jmap/event/"
+                "?types={types}&closeafter={closeafter}&ping={ping}"
+            ),
+            "primaryAccounts": {
+                "urn:ietf:params:jmap:mail": "acct-1",
+                "urn:ietf:params:jmap:contacts": "acct-1",
+            },
+            "accounts": {"acct-1": {}},
+            "capabilities": {},
+        }
+        data.update(overrides)
+        return data
+
+    def test_parses_event_source_url(self):
+        s = JMAPSession.from_session_resource(self._resource())
+        assert "{types}" in s.event_source_url
+        assert s.account_id == "acct-1"
+        assert s.contacts_account_id == "acct-1"
+
+    def test_event_source_url_absent_is_none(self):
+        res = self._resource()
+        del res["eventSourceUrl"]
+        s = JMAPSession.from_session_resource(res)
+        assert s.event_source_url is None
