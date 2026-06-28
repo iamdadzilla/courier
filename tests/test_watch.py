@@ -154,6 +154,16 @@ class TestExecDispatcher:
         d.dispatch(make_email(), matched_recipient="x@y.com")  # reaps `finished`, spawns `alive`
         assert d._children == [alive]
 
+    def test_coerces_null_fields_to_empty_string(self):
+        captured = {}
+        d = ExecDispatcher(
+            command=["/bin/handler"],
+            runner=lambda command, env=None: captured.update(env),
+        )
+        e = make_email(subject=None)
+        d.dispatch(e, matched_recipient="x@y.com")
+        assert captured["COURIER_SUBJECT"] == ""
+
 
 class _FakeDispatcher:
     def __init__(self):
@@ -302,6 +312,17 @@ class TestEmailWatcherListen:
 
         assert await w.listen(empty()) is False
         assert await w.listen(one_heartbeat()) is True
+
+    async def test_listen_sets_got_data_flag(self, tmp_path):
+        state = StateStore(tmp_path / "c.db")
+        w = _watcher(_FakeClient([]), state, _FakeDispatcher())
+        assert w._got_data is False
+
+        async def one_heartbeat():
+            yield ": ping\n\n"
+
+        await w.listen(one_heartbeat())
+        assert w._got_data is True
 
 
 class TestBuildWatcher:

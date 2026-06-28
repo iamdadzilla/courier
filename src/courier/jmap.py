@@ -530,10 +530,10 @@ class JMAPClient:
         return self.session
 
     def event_source_stream(
-        self, url: str
+        self, url: str, timeout: Any = httpx.USE_CLIENT_DEFAULT
     ) -> contextlib.AbstractAsyncContextManager["httpx.Response"]:
         """Open the JMAP push SSE stream. Network glue — no unit test."""
-        return self._client.stream("GET", url)
+        return self._client.stream("GET", url, timeout=timeout)
 
     async def _call(
         self,

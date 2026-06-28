@@ -111,12 +111,12 @@ class ExecDispatcher:
         self.reap()
         env = {
             **os.environ,
-            "COURIER_EMAIL_ID": email.id,
-            "COURIER_THREAD_ID": email.thread_id,
-            "COURIER_FROM": email.from_address,
-            "COURIER_SUBJECT": email.subject,
-            "COURIER_TO": matched_recipient,
-            "COURIER_DATE": email.date,
+            "COURIER_EMAIL_ID": str(email.id or ""),
+            "COURIER_THREAD_ID": str(email.thread_id or ""),
+            "COURIER_FROM": str(email.from_address or ""),
+            "COURIER_SUBJECT": str(email.subject or ""),
+            "COURIER_TO": str(matched_recipient or ""),
+            "COURIER_DATE": str(email.date or ""),
         }
         proc = self.runner(self.command, env=env)
         if proc is not None and hasattr(proc, "poll"):
@@ -161,6 +161,7 @@ class EmailWatcher:
         self.backoff_max = backoff_max
         self._seen: set[str] = set()
         self._stop = asyncio.Event()  # consumed by the run loop (Task 7)
+        self._got_data = False  # set in listen(); read by run() to reset backoff
         wm = self.state.get_watermark(account_id, self._wm_key)
         if wm and wm.last_seen_email_id:
             self._seen.add(wm.last_seen_email_id)
@@ -219,6 +220,7 @@ class EmailWatcher:
         received = False
         async for chunk in lines:
             received = True
+            self._got_data = True
             buffer += chunk
             payloads, buffer = parse_sse_frames(buffer)
             for _ in payloads:
@@ -241,22 +243,24 @@ class EmailWatcher:
         """Connect, catch up, listen; reconnect with backoff. Network glue."""
         attempt = 0
         while not self._stop.is_set():
-            live = False
+            self._got_data = False
             try:
                 url = self._event_source_url()
-                async with self.client.event_source_stream(url) as resp:
+                # Read timeout tracks the requested heartbeat: no frame or ping
+                # within 2x ping means the connection is dead → reconnect.
+                timeout = httpx.Timeout(self.ping * 2, connect=10.0)
+                async with self.client.event_source_stream(url, timeout=timeout) as resp:
                     resp.raise_for_status()
                     # Catch-up on (re)connect so drops never lose mail.
                     await self._handle_wake()
-                    live = await self.listen(resp.aiter_text())
+                    await self.listen(resp.aiter_text())
             except (httpx.HTTPError, asyncio.TimeoutError):
-                pass  # transient network error — fall through to backoff
+                pass  # transient — fall through to backoff
             if self._stop.is_set():
                 break
-            # Reset backoff only if the stream was actually live; an immediate
-            # drop or empty close must back off to avoid hot-looping. A live
-            # stream that ends still waits backoff_delay(0)=1s before retrying.
-            attempt = 0 if live else attempt + 1
+            # Reset backoff only if the connection received data (was live),
+            # even if it later errored; an immediate drop/empty close backs off.
+            attempt = 0 if self._got_data else attempt + 1
             await asyncio.sleep(backoff_delay(attempt, cap=self.backoff_max))
 
     def stop(self) -> None:
