@@ -1,3 +1,4 @@
+<meta charset="utf-8">
 <title>Meridian — Topic × Time</title>
 <style>
   /* ---------------------------------------------------------------------
@@ -234,6 +235,7 @@
     display: flex;
     flex-direction: column;
     overflow: hidden;
+    touch-action: none;
   }
   .sidebar-head {
     flex: 0 0 28px;
@@ -2037,10 +2039,18 @@
   el.topicOut.addEventListener("click", function () { stepTopic(-1); });
   el.topicIn.addEventListener("click", function () { stepTopic(1); });
 
-  /* wheel over the lane sidebar steps the topic ladder (canvas wheel = time zoom) */
-  var topicWheelAcc = 0, lastTopicStep = 0;
+  /* wheel over the lane sidebar steps the topic ladder (canvas wheel = time zoom).
+     ctrlKey wheel = trackpad pinch (Chrome/Edge/Firefox) — accumulate a scale
+     and step at the 1.25 / 0.8 thresholds. */
+  var topicWheelAcc = 0, lastTopicStep = 0, topicPinchScale = 1;
   el.sidebar.addEventListener("wheel", function (e) {
-    e.preventDefault();
+    e.preventDefault(); // also suppresses browser page-zoom on ctrl+wheel
+    if (e.ctrlKey) {
+      topicPinchScale *= Math.pow(1.01, -e.deltaY);
+      if (topicPinchScale >= 1.25) { stepTopic(1); topicPinchScale = 1; }
+      else if (topicPinchScale <= 0.8) { stepTopic(-1); topicPinchScale = 1; }
+      return;
+    }
     topicWheelAcc += e.deltaY;
     var now = Date.now();
     if (Math.abs(topicWheelAcc) >= 40 && now - lastTopicStep > 250) {
@@ -2082,14 +2092,49 @@
     scheduleRender();
   }
 
+  /* wheel = time zoom. ctrlKey wheel is how Chrome/Edge/Firefox deliver a
+     trackpad pinch (and real ctrl+scroll) — same zoom, finer deltas, and the
+     preventDefault suppresses browser page-zoom. */
   el.canvasWrap.addEventListener("wheel", function (e) {
     e.preventDefault();
     cancelFly();
     var rect = el.canvasWrap.getBoundingClientRect();
     var anchorX = e.clientX - rect.left;
-    var factor = Math.pow(1.0016, -e.deltaY);
+    var factor = Math.pow(e.ctrlKey ? 1.01 : 1.0016, -e.deltaY);
     zoomAt(state.pxPerDay * factor, anchorX);
   }, { passive: false });
+
+  /* Safari delivers trackpad pinch as non-standard GestureEvents instead.
+     Feature-detected, so this block is inert everywhere else. */
+  if ("GestureEvent" in window || "ongesturestart" in document) {
+    var gesturePxStart = 0;
+    el.canvasWrap.addEventListener("gesturestart", function (e) {
+      e.preventDefault();
+      cancelFly();
+      gesturePxStart = state.pxPerDay;
+    });
+    el.canvasWrap.addEventListener("gesturechange", function (e) {
+      e.preventDefault();
+      var rect = el.canvasWrap.getBoundingClientRect();
+      var cx = typeof e.clientX === "number" ? e.clientX : rect.left + rect.width / 2;
+      zoomAt(gesturePxStart * (e.scale || 1), cx - rect.left);
+    });
+    el.canvasWrap.addEventListener("gestureend", function (e) { e.preventDefault(); });
+
+    var sbGestureBase = 1;
+    el.sidebar.addEventListener("gesturestart", function (e) {
+      e.preventDefault();
+      sbGestureBase = 1;
+    });
+    el.sidebar.addEventListener("gesturechange", function (e) {
+      e.preventDefault();
+      var scale = e.scale || 1;
+      var rel = scale / sbGestureBase;
+      if (rel >= 1.25) { stepTopic(1); sbGestureBase = scale; }
+      else if (rel <= 0.8) { stepTopic(-1); sbGestureBase = scale; }
+    });
+    el.sidebar.addEventListener("gestureend", function (e) { e.preventDefault(); });
+  }
 
   /* eased camera flight in both axes (log-space zoom + linear center) */
   var flyRAF = null;
