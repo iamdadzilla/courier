@@ -4,9 +4,9 @@
 
 This document records the conclusions of a design conversation about whether and how to build this on top of Courier. It is written for Jim first, and secondarily as the seed of a possible public design essay.
 
-A companion artifact, `docs/design/topical-timeline-mockup.html`, is an interactive fake-data mockup of the UI described in sections 3 and 4. Open it alongside this brief — it makes the two-axis zoom argument faster than prose does.
+A companion artifact, `docs/design/topical-timeline-mockup.html`, is an interactive fake-data mockup of the UI described in sections 3 and 4. Open it alongside this brief — it makes the two-axis zoom argument faster than prose does. The interaction model for the matrix view — zoom formalization, gestures, search, and the layer system — is specified separately in `docs/design/topical-timeline-interaction-spec.md`.
 
-"Meridian" is a working codename, not a commitment. Nothing here is scoped for immediate build; section 8 lays out what a real build would actually look like.
+"Meridian" is a working codename, not a commitment. Nothing here is scoped for immediate build; the build-strategy section lays out what a real build would actually look like.
 
 ## Problem
 
@@ -35,6 +35,18 @@ This is the part of the design that has to be stated precisely, because it's the
 **Topic-axis zoom is hierarchy collapse and expand.** Lanes are hierarchical. A lane like "Glaukos" (a vendor/project topic) can split into child lanes — Contract, Rollout, Clinical Data — when expanded, and collapsing it re-aggregates those children back into a single lane at whatever salience level the time axis is currently showing. Topic zoom is orthogonal to time zoom: you can be zoomed into a single week with a collapsed, coarse topic hierarchy, or zoomed out to a year with a fully expanded set of sub-lanes.
 
 **Conceptually, zoom level is a distillation level, not just a display level.** Fully zoomed out on a topic, you're looking at that topic's wiki synthesis page — the compressed prose answer to "what is this and where does it stand." Mid-zoom, you're looking at events: the meetings, decisions, and milestones that make up the topic's arc. Fully zoomed in, you're looking at raw source material — actual emails, actual meeting transcripts. The timeline is a navigable interface onto one distillation pipeline, not three separate views that happen to share an axis.
+
+## The map metaphor
+
+The map metaphor is governing, not decorative. The design already speaks map vocabulary everywhere it gets specific — camera, fly-to, pins, heat, lens, edge indicators; even the codename is a line on a map. That isn't an accident of phrasing to be cleaned up later. It's the correct frame, and taking it seriously generates design decisions rather than just describing them.
+
+The correspondence runs deep. The base map — the geography — is topic × time. And the defining property of geography is that position is *derived, never assigned*. Nothing on a map is where it is because someone filed it there; it's where it is because that's where it is. Meridian holds the same property: an item's time coordinate comes from its header, and its topic coordinate comes from its content, resolved against the registry at ingest. Ingest is geocoding — the way an address string becomes a lat/long, a message becomes a (topic, time) coordinate. No human ever places an item.
+
+The consequence is the strongest claim in this document: **filing dies.** Folders and tags are hand-geocoding — a human reading each item and assigning it a position in a retrieval structure. They exist for one historical reason: retrieval used to require pre-computed structure, because the only way to find something later was to have put it somewhere meaningful earlier. Once position is derived and any attribute of an item is projectable onto the map on demand, every filing scheme anyone has ever maintained — by sender, by project, by year, by "waiting on reply" — becomes a *layer you toggle*, not a structure you maintain. The organizing labor drops to zero because the organization was always latent in the items themselves; filing was just the manual extraction of it.
+
+Gmail made half this bet in 2004: search obviates folders. It was right, and it stopped short. Search gives you retrieval without browsability — you can find anything you can name, but you can't *look around*; there is no there to look around in. The map closes that gap. It provides what folders actually offered — browsable structure, a place where things are — with none of the filing labor, because the structure is computed rather than curated.
+
+Taken to its end, even triage is a layer: "needs attention" is just the inbox projected onto the map — a filter over the same geography, toggleable like any other. That is stated here as a horizon, not a scope commitment — but it's worth naming, because it means the map is not necessarily a companion view to an email client. It could eventually be the client.
 
 ## Lineage and novelty
 
@@ -112,7 +124,7 @@ Phased build:
 3. **Prove the chronology in markdown first.** Compiled Timeline sections inside wiki pages, no UI yet — this is where bad tagging is obvious, since a topic page with the wrong events is immediately legible as wrong in a way a half-built visualization would hide.
 4. **The zoomable matrix UI, last**, as a thin renderer over an index already proven correct by step 3.
 
-Go/no-go gates after roughly three months of real use: did topic identity hold stable — did "Glaukos" stay one coherent identity instead of fragmenting? Is the wiki compounding, or turning to sludge? And the most honest gate: does Jim actually open the timeline, unprompted, because it answers a question faster than search would have?
+Go/no-go gates after roughly three months of real use: did topic identity hold stable — did "Glaukos" stay one coherent identity instead of fragmenting? Is the wiki compounding, or turning to sludge? Does Jim actually open the timeline, unprompted, because it answers a question faster than search would have? And the gate the map metaphor adds: did Jim stop filing? If after three months he still reaches for labels in Fastmail, the layer system has failed at its job — a failure measurable by his own behavior, no judgment call required.
 
 ## Endgame
 

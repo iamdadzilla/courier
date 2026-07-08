@@ -1,6 +1,6 @@
 # Meridian interaction spec: the matrix view
 
-This document specifies the interaction model for Meridian's zoomable matrix view. It complements the design brief (`docs/design/topical-timeline-brief.md`) — the brief covers problem, vision, lineage, architecture, and build strategy; this spec covers how the view behaves under a user's hands, and what the search interface adds to it. The target implementation is a web app: React for chrome, an imperative canvas scene for the matrix itself, with a Tauri shell later. Section 4 explains why that split matters here.
+This document specifies the interaction model for Meridian's zoomable matrix view. It complements the design brief (`docs/design/topical-timeline-brief.md`) — the brief covers problem, vision, the map metaphor, lineage, architecture, and build strategy; this spec covers how the view behaves under a user's hands, and what search and the layer system add to it. The target implementation is a web app: React for chrome, an imperative canvas scene for the matrix itself, with a Tauri shell later. The renderer-primitives section explains why that split matters here.
 
 Terminology carries over from the brief: topic lanes on the vertical axis, time on the horizontal, a "Now" playhead, salience-gated node kinds, activity spans, and the topic registry as the source of lane structure.
 
@@ -61,16 +61,33 @@ The pipeline has five stages.
 
 **Architecture implications.** Two, both landing in the brief's existing structures. First, embeddings become a first-class ingest step: the 15-minute sweep computes a vector per indexed item alongside the event row, stored next to the index (sqlite-vec or equivalent inside `courier.db`). Backfill therefore includes embedding computation, which belongs in the token/cost accounting already flagged in the brief. Second, the JSON query API gains a `/search` endpoint beside `/timeline`, returning the structured intent, scored items, a suggested viewport, and an optional answer card. The renderer consumes that response the same way it consumes timeline data — the camera-solve output is a viewport suggestion the client animates to, keeping the renderer liftable per the brief's API-boundary seam.
 
+## The layer system
+
+The search lens is not a one-off feature — it's the first instance of a general mechanism. The brief's map-metaphor section makes the argument that derived position plus on-demand projection kills filing; this section specifies the projection half. Semantic overlays and the search lens are *one mechanism*: search is simply the ephemeral, ad-hoc layer, composed from a natural-language query and discarded on Esc. Parametric layers are the same thing made durable — defined once, saved, and toggled from a map-style layers panel in the chrome. Examples of the kind that replace filing schemes outright: *everything involving Dana Whitfield*, *has attachment*, *commitments I made*, *unanswered questions*, and the triage classes themselves (urgent, needs-reply, actionable) as toggleable overlays rather than folders.
+
+Every layer, saved or ephemeral, renders through the identical primitives the search section already specified — heat bands, pins, dimming, the synchronized rail. Parametric layers add nothing to the renderer that search didn't already force; search was the design pressure, and layers are the payoff for having built the primitives general.
+
+Composition semantics for v1 are deliberately minimal: one primary layer active at a time, plus dimming of everything outside it. Layer composition — activating two layers and highlighting their intersection ("commitments I made *on Glaukos*") — is deferred; it's the obviously desirable v2 feature, and the open question below flags what it needs.
+
+Two features fall out of the metaphor almost for free, and belong in this section because they are layers in all but name.
+
+**Threads as routes.** A reply chain is a path through the territory: select any message and its thread renders as a polyline connecting each message-node in sequence. Because topics drift mid-thread — the brief's founding complaint — the path visibly *wanders across lanes*: a thread that starts in Contract, detours through Rollout, and ends somewhere in Personal draws exactly that shape. "Threading is a disaster" stops being an assertion and becomes something you can see on the map. The feature is nearly free: `in_reply_to`/`references` are already on the Email dataclass, so the route needs no new extraction — only the polyline primitive.
+
+**Semantic lane ordering.** On a map, nearby things are related; on the matrix as specified so far, vertical adjacency is arbitrary. Lanes should instead be ordered by embedding relatedness, so vertical proximity carries meaning: related topics sit adjacent, and a heat blob spanning two adjacent lanes reads as one story rather than a coincidence. The honest caveat: this mitigates the problem but never solves it — a one-dimensional ordering cannot fully encode a distance metric on the topic axis, and some related pairs will land far apart no matter the ordering. It's a real improvement, not a real geometry.
+
+**Architecture implication.** Layers are only as good as the fields they can project, and two fields are missing from the brief's event-index sketch. Participant identity — *everything involving Dana Whitfield* is unanswerable without per-item participants, which means a companion `event_participants` table (or equivalent) populated at ingest; feasibility is already proven by `contact_signals`, which extracts exactly this data today. And thread references, so routes can be drawn from the index without refetching mail. Both belong in the schema now, while it's still a sketch — adding them after backfill means re-reading the entire corpus to recover data that was in hand the first time.
+
 ## Renderer primitives this implies
 
-Search is scoped now, before any rendering code exists, for a structural reason: it dictates canvas-layer primitives that are cheap to design in from day one and painful to retrofit into a renderer built for a static scene. Four of them:
+Search is scoped now, before any rendering code exists, for a structural reason: it dictates canvas-layer primitives that are cheap to design in from day one and painful to retrofit into a renderer built for a static scene — and the layer system then reuses every one of them. Four of them, plus one addition from routes:
 
 - **A heat/overlay layer** — per-lane graded bands, pins, and dimming, composited over the base scene and independently fade-able as the lens activates and clears.
 - **An animated camera** — two-axis fly-to with easing, driven by either user gestures or a search viewport suggestion, with level-threshold crossings (node re-gating, lane merge/split) sequenced inside the flight.
 - **Lens/mode state** — the scene graph must know whether a query is active, since it changes hit-testing (pins above nodes), styling (dimming), and Esc behavior.
 - **Lane merge/split transitions** — animated re-aggregation as the topic ladder steps, so users can track where events went when lanes collapse.
+- **Route polylines** — a path connecting nodes across lanes and time, for threads-as-routes; cheap if designed in, awkward if the scene graph only knows points and bands.
 
-The chosen architecture supports this: React owns the chrome (breadcrumb, rail, cards, popover content) while an imperative Canvas2D/WebGL scene owns the matrix — the Figma/Mapbox pattern, where the document surface is a hand-rolled scene graph and the framework stops at its edge. All four primitives above belong to the canvas layer. React state never drives per-frame rendering; the two layers communicate through the lens state and camera position, treated as a narrow interface.
+The chosen architecture supports this: React owns the chrome (breadcrumb, rail, cards, popover content, the layers panel) while an imperative Canvas2D/WebGL scene owns the matrix — the Figma/Mapbox pattern, where the document surface is a hand-rolled scene graph and the framework stops at its edge. All of the primitives above belong to the canvas layer. React state never drives per-frame rendering; the two layers communicate through the lens state and camera position, treated as a narrow interface.
 
 ## Open questions
 
@@ -78,4 +95,6 @@ The chosen architecture supports this: React owns the chrome (breadcrumb, rail, 
 - Super-group definition: curated registry roots (Jim maintains Work/Personal by hand) versus derived from hierarchy structure. Curated is the likely v1 answer, but it adds a registry convention.
 - Relevance-score calibration: how the blend weights are set and evaluated, and what a test set of real queries against real history looks like.
 - Answer-card trust UX: what the card shows when the wiki page is stale relative to newer indexed items — a staleness hint, a lint trigger, or both.
-- Whether search history becomes saved lenses — named, re-runnable queries pinned to the chrome. Deliberately out of scope for v1; noted so the lens state isn't designed in a way that precludes it.
+- Multi-topic items: an item tagged to two topics appears in two lanes, because the territory is a projection, not a partition. The UI needs an "also appears in…" ghost affordance — some visible link between an item's placements — so double-placement reads as a property of the data rather than a rendering glitch.
+- Layer-composition semantics for v2: what intersection highlighting looks like (blend modes, a dedicated intersection treatment, or query-side conjunction), and whether the one-primary-layer constraint is a v1 simplification or the right permanent default.
+- Whether search history becomes saved lenses — an ad-hoc query promoted into a named layer in the layers panel. Deliberately out of scope for v1; noted so the lens state isn't designed in a way that precludes it.
