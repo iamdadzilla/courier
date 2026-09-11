@@ -40,6 +40,16 @@ courier-mcp
 
 `pyproject.toml` sets `asyncio_mode = "auto"` for pytest-asyncio, so `async def test_*` functions run without an explicit marker. Ruff is configured for `py311`, line length 100, rules `E,F,I,W`.
 
+**Reproducible env (Cloud Agents / lockfile installs):** the `pip install -e ".[dev]"` above resolves the newest `mcp` against the loose `mcp>=1.0` pin, and `mcp 2.x` removed `Server.list_tools` — that breaks `server.py` import and errors 5 test files at collection. The committed `uv.lock` pins the working set (`mcp 1.28.1`), so install from it instead of plain pip:
+
+```bash
+uv sync --frozen --extra dev   # installs into ./.venv from uv.lock
+uv run pytest                   # run tools through the venv: pytest, ruff, courier, courier-mcp
+uv run ruff check .
+```
+
+`.cursor/environment.json` uses this (`python3 -m uv sync --frozen --extra dev`) as its install command.
+
 ## Architecture
 
 The codebase is a flat package under `src/courier/`. The dependency graph runs one direction: `cli.py` / `server.py` / `client.py` → `triage.py` → `triage_rules.py` → `jmap.py`, with `cal.py`, `state.py`, and `config.py` as leaves. `roadmap.py` is a standalone leaf consumed only by the launchd renderer (no runtime dependency on it). There is no circular coupling.
