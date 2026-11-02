@@ -79,6 +79,11 @@ app = Server(
         "  • Invitations: calendar_create with attendees sends real iTIP "
         "REQUEST invitation emails by default — treat it as an "
         "outward-facing send. Pass notify_attendees=false for a silent hold.\n"
+        "  • Updates and deletes notify too: calendar_update on an "
+        "organizer-owned event with attendees sends the updated invitation "
+        "(removed attendees get a cancellation); calendar_delete sends iTIP "
+        "CANCEL. Both are outward-facing sends; notify_attendees=false for "
+        "silent edits. Results always carry notify_status.\n"
         "  • RSVP: calendar_rsvp updates PARTSTAT and (default) sends an iTIP "
         "REPLY to the organizer so their calendar reflects your response. "
         "Pass notify_organizer=false to skip the email.\n"
@@ -319,6 +324,171 @@ async def _send_event_invitations(
         # rather than fail the whole create.
         result["notify_status"] = f"failed: {exc!r}"
         result["invited"] = []
+    return result
+
+
+async def _send_event_update_notifications(
+    cal: CalDAVClient,
+    jmap: JMAPClient,
+    event_uid: str,
+    pre_update_ical: str,
+) -> dict[str, Any]:
+    """Send iTIP updates after calendar_update (#78/#81).
+
+    Per RFC 5546: continuing + added attendees get METHOD:REQUEST with the
+    updated event (SEQUENCE already bumped by ``update_event``); attendees
+    removed from the roster get METHOD:CANCEL built from the pre-update
+    event (their ATTENDEE lines no longer exist in the stored copy).
+
+    Same contract as ``_send_event_invitations``: the calendar write is
+    authoritative, notification failure NEVER fails the update, and
+    ``notify_status`` is always present.
+    """
+    result: dict[str, Any] = {}
+    try:
+        old_attendees, old_organizer, _ = CalDAVClient._collect_attendees_and_organizer(
+            None, pre_update_ical
+        )
+        found = cal._find_event_by_uid(event_uid)
+        if found is None:
+            result["notify_status"] = "skipped: event vanished after update"
+            return result
+        _source_cal, event = found
+        new_attendees, new_organizer, _ = CalDAVClient._collect_attendees_and_organizer(
+            None, event.data
+        )
+
+        organizer = new_organizer or old_organizer
+        if organizer and organizer != cal.account.username:
+            # Not our event to reschedule — RFC 5546 updates come from the
+            # organizer. Changing PARTSTAT is calendar_rsvp's job.
+            result["notify_status"] = f"skipped: not organizer ({organizer} is)"
+            return result
+
+        current = sorted(set(new_attendees))
+        removed = sorted(set(old_attendees) - set(new_attendees))
+        if not current and not removed:
+            result["notify_status"] = "skipped: no attendees"
+            return result
+
+        summary = CalDAVClient._extract_event_summary(event.data) or "(no subject)"
+        sent_parts: list[str] = []
+
+        if current:
+            request_ical = CalDAVClient._build_itip_request(
+                event.data, organizer_email=cal.account.username,
+            )
+            upload = await jmap.upload_blob(
+                request_ical.encode("utf-8"),
+                content_type="text/calendar; method=REQUEST; charset=utf-8",
+            )
+            email_id = await jmap.send_email(
+                to=[{"email": a} for a in current],
+                subject=f"Updated invitation: {summary}",
+                body=(
+                    f"This event was updated: {summary}.\n\n"
+                    "The attached invitation carries the new details — your "
+                    "calendar app should update the existing entry."
+                ),
+                attachments=[{
+                    "blobId": upload["blobId"],
+                    "type": "text/calendar",
+                    "name": "invite.ics",
+                    "disposition": "attachment",
+                    "size": upload.get("size", len(request_ical.encode("utf-8"))),
+                }],
+            )
+            result["updated_attendees"] = current
+            result["update_email_id"] = email_id
+            sent_parts.append(f"update to {len(current)}")
+
+        if removed:
+            cancel_ical = CalDAVClient._build_itip_cancel(
+                pre_update_ical,
+                organizer_email=cal.account.username,
+                attendees=removed,
+            )
+            upload = await jmap.upload_blob(
+                cancel_ical.encode("utf-8"),
+                content_type="text/calendar; method=CANCEL; charset=utf-8",
+            )
+            email_id = await jmap.send_email(
+                to=[{"email": a} for a in removed],
+                subject=f"Cancelled: {summary}",
+                body=(
+                    f"You were removed from this event: {summary}.\n\n"
+                    "The attached cancellation should clear it from your "
+                    "calendar."
+                ),
+                attachments=[{
+                    "blobId": upload["blobId"],
+                    "type": "text/calendar",
+                    "name": "cancel.ics",
+                    "disposition": "attachment",
+                    "size": upload.get("size", len(cancel_ical.encode("utf-8"))),
+                }],
+            )
+            result["cancelled_attendees"] = removed
+            result["cancel_email_id"] = email_id
+            sent_parts.append(f"cancel to {len(removed)}")
+
+        result["notify_status"] = "sent: " + ", ".join(sent_parts)
+    except Exception as exc:  # noqa: BLE001
+        result["notify_status"] = f"failed: {exc!r}"
+    return result
+
+
+async def _send_event_cancellation(
+    cal: CalDAVClient,
+    jmap: JMAPClient,
+    pre_delete_ical: str,
+) -> dict[str, Any]:
+    """Send iTIP CANCEL to all attendees after calendar_delete (#78/#81).
+
+    Built from the event as it existed before deletion. Same never-fail
+    contract as the other notification orchestrators.
+    """
+    result: dict[str, Any] = {}
+    try:
+        attendees, organizer, _ = CalDAVClient._collect_attendees_and_organizer(
+            None, pre_delete_ical
+        )
+        if not attendees:
+            result["notify_status"] = "skipped: no attendees"
+            return result
+        if organizer and organizer != cal.account.username:
+            result["notify_status"] = f"skipped: not organizer ({organizer} is)"
+            return result
+
+        cancel_ical = CalDAVClient._build_itip_cancel(
+            pre_delete_ical, organizer_email=cal.account.username,
+        )
+        summary = CalDAVClient._extract_event_summary(pre_delete_ical) or "(no subject)"
+        upload = await jmap.upload_blob(
+            cancel_ical.encode("utf-8"),
+            content_type="text/calendar; method=CANCEL; charset=utf-8",
+        )
+        email_id = await jmap.send_email(
+            to=[{"email": a} for a in attendees],
+            subject=f"Cancelled: {summary}",
+            body=(
+                f"This event was cancelled: {summary}.\n\n"
+                "The attached cancellation should clear it from your "
+                "calendar."
+            ),
+            attachments=[{
+                "blobId": upload["blobId"],
+                "type": "text/calendar",
+                "name": "cancel.ics",
+                "disposition": "attachment",
+                "size": upload.get("size", len(cancel_ical.encode("utf-8"))),
+            }],
+        )
+        result["cancelled_attendees"] = sorted(attendees)
+        result["cancel_email_id"] = email_id
+        result["notify_status"] = "sent"
+    except Exception as exc:  # noqa: BLE001
+        result["notify_status"] = f"failed: {exc!r}"
     return result
 
 
@@ -930,9 +1100,13 @@ TOOLS = [
         description=(
             "Update fields on an existing event. Supported fields: summary, "
             "start, end, location, description, attendees, show_as. "
-            "Omitted fields are left unchanged. For recurring events, updates "
-            "the master VEVENT only — per-occurrence editing (RECURRENCE-ID "
-            "overrides) is planned for v0.6."
+            "Omitted fields are left unchanged. If the event has attendees "
+            "and this account is the organizer, an attendee-visible change "
+            "SENDS a real iTIP update email: continuing attendees get the "
+            "updated invitation, removed attendees get a cancellation "
+            "(outward-facing send — notify_attendees=false for a silent "
+            "edit). For recurring events, updates the master VEVENT only — "
+            "per-occurrence editing (RECURRENCE-ID overrides) is #50."
         ),
         inputSchema={
             "type": "object",
@@ -959,6 +1133,14 @@ TOOLS = [
                     "enum": ["busy", "free"],
                     "description": "TRANSP:OPAQUE (busy) or TRANSP:TRANSPARENT (free)",
                 },
+                "notify_attendees": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": (
+                        "Send iTIP update/cancel emails to attendees "
+                        "(default true). False = silent edit."
+                    ),
+                },
             },
             "required": ["event_uid"],
         },
@@ -969,7 +1151,9 @@ TOOLS = [
             "Move an event to a different calendar on the primary account. "
             "Non-atomic under the hood (CalDAV has no native move) — if the "
             "delete from the source fails after the save to target succeeds, "
-            "the tool raises with explicit guidance. Event UID is preserved."
+            "the tool raises with explicit guidance. Event UID is preserved. "
+            "No attendee notification: which local calendar holds the event "
+            "is not attendee-visible (use calendar_update for changes that are)."
         ),
         inputSchema={
             "type": "object",
@@ -992,13 +1176,27 @@ TOOLS = [
     ),
     Tool(
         name="calendar_delete",
-        description="Delete an event by UID. Fails if UID not found on any connected calendar.",
+        description=(
+            "Delete an event by UID. Fails if UID not found on any connected "
+            "calendar. If the event has attendees and this account is the "
+            "organizer, deletion SENDS a real iTIP cancellation email so the "
+            "event clears from their calendars (outward-facing send — "
+            "notify_attendees=false to delete silently)."
+        ),
         inputSchema={
             "type": "object",
             "properties": {
                 "event_uid": {
                     "type": "string",
                     "description": "UID of the event to delete",
+                },
+                "notify_attendees": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": (
+                        "Send an iTIP cancellation to attendees "
+                        "(default true). False = silent delete."
+                    ),
                 },
             },
             "required": ["event_uid"],
@@ -1640,8 +1838,31 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
                         updates[k] = date.fromisoformat(raw)
                     else:
                         updates[k] = datetime.fromisoformat(raw)
+
+            # #78/#81: capture the pre-update event so removed attendees can
+            # still be cancelled (their ATTENDEE lines are gone afterwards).
+            pre = cal._find_event_by_uid(arguments["event_uid"])
+            pre_ical = pre[1].data if pre else ""
+
             event = cal.update_event(arguments["event_uid"], **updates)
-            return _text(event.summary_dict(local_tz=cal.local_tz))
+            result = event.summary_dict(local_tz=cal.local_tz)
+
+            visible_change = any(
+                k in updates
+                for k in ("summary", "location", "description", "start", "end", "attendees")
+            )
+            if not visible_change:
+                result["notify_status"] = "skipped: nothing attendee-visible changed"
+            elif not arguments.get("notify_attendees", True):
+                result["notify_status"] = "skipped: notify_attendees=false"
+            else:
+                jmap = await _get_jmap()
+                result.update(await _send_event_update_notifications(
+                    cal=cal, jmap=jmap,
+                    event_uid=arguments["event_uid"],
+                    pre_update_ical=pre_ical,
+                ))
+            return _text(result)
 
         elif name == "calendar_move":
             cal = _get_caldav()
@@ -1653,12 +1874,27 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
 
         elif name == "calendar_delete":
             cal = _get_caldav()
+            # #78/#81: capture the event before deletion — the CANCEL to
+            # attendees is built from the copy that no longer exists after.
+            pre = cal._find_event_by_uid(arguments["event_uid"])
+            pre_ical = pre[1].data if pre else ""
+
             ok = cal.delete_event(arguments["event_uid"])
             if not ok:
                 raise ValueError(
                     f"Event not found: UID={arguments['event_uid']}"
                 )
-            return _text({"ok": True, "event_uid": arguments["event_uid"]})
+            result: dict[str, Any] = {"ok": True, "event_uid": arguments["event_uid"]}
+            if not arguments.get("notify_attendees", True):
+                result["notify_status"] = "skipped: notify_attendees=false"
+            elif not pre_ical:
+                result["notify_status"] = "skipped: event not readable before delete"
+            else:
+                jmap = await _get_jmap()
+                result.update(await _send_event_cancellation(
+                    cal=cal, jmap=jmap, pre_delete_ical=pre_ical,
+                ))
+            return _text(result)
 
         elif name == "calendar_rsvp":
             cal = _get_caldav()

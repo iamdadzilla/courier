@@ -989,6 +989,132 @@ END:VCALENDAR"""
         return "\r\n".join(out_lines) + "\r\n"
 
     @staticmethod
+    def _bump_sequence_and_dtstamp(ical_text: str, now_iso: str | None = None) -> str:
+        """Increment SEQUENCE and refresh DTSTAMP on the VEVENT (#78/#81).
+
+        RFC 5546 §2.1.4: the organizer increments SEQUENCE on every
+        rescheduling change so clients can order updates. Absent SEQUENCE
+        means 0 (RFC 5545 §3.8.7.4), so the first bump writes 1. Missing
+        DTSTAMP is inserted. Pure string transform, fold-safe.
+        """
+        if now_iso is None:
+            now_iso = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        lines = CalDAVClient._unfold_ical_lines(ical_text)
+        out: list[str] = []
+        seen_seq = False
+        seen_dtstamp = False
+        for line in lines:
+            had_cr = line.endswith("\r")
+            stripped = line.rstrip("\r")
+            if stripped.startswith("SEQUENCE:"):
+                try:
+                    current = int(stripped[len("SEQUENCE:"):].strip() or "0")
+                except ValueError:
+                    current = 0
+                out.append(f"SEQUENCE:{current + 1}" + ("\r" if had_cr else ""))
+                seen_seq = True
+                continue
+            if stripped.startswith("DTSTAMP:"):
+                out.append(f"DTSTAMP:{now_iso}" + ("\r" if had_cr else ""))
+                seen_dtstamp = True
+                continue
+            if stripped == "END:VEVENT":
+                if not seen_seq:
+                    out.append("SEQUENCE:1" + ("\r" if had_cr else ""))
+                    seen_seq = True
+                if not seen_dtstamp:
+                    out.append(f"DTSTAMP:{now_iso}" + ("\r" if had_cr else ""))
+                    seen_dtstamp = True
+            out.append(line)
+        return "\n".join(out)
+
+    @staticmethod
+    def _build_itip_cancel(
+        source_ical: str,
+        organizer_email: str,
+        attendees: list[str] | None = None,
+        now_iso: str | None = None,
+    ) -> str:
+        """Compose an iTIP CANCEL VCALENDAR from a stored event (#78/#81).
+
+        Per RFC 5546 §3.2.9: METHOD:CANCEL + STATUS:CANCELLED, SEQUENCE
+        higher than any previously sent, addressed to the attendees being
+        cancelled. ``attendees=None`` cancels for everyone on the event
+        (delete); a subset cancels only those (removed from the roster).
+        A subset address with no matching ATTENDEE line gets one
+        synthesized — the caller knows who was invited better than a
+        possibly already-rewritten source does.
+
+        Raises ``ValueError`` on missing UID or when no attendee remains
+        after filtering (a CANCEL addressed to nobody is meaningless).
+        """
+        fields: dict[str, str] = {}
+        attendee_lines: list[str] = []
+        for raw in CalDAVClient._unfold_ical_lines(source_ical):
+            line = raw.rstrip("\r")
+            if line.startswith("UID:"):
+                fields["UID"] = line[len("UID:"):]
+            elif line.startswith(("ORGANIZER:", "ORGANIZER;")):
+                fields["ORGANIZER"] = line
+            elif line.startswith("ATTENDEE"):
+                attendee_lines.append(line)
+            elif line.startswith("SUMMARY:"):
+                fields["SUMMARY"] = line
+            elif line.startswith(("DTSTART:", "DTSTART;")):
+                fields["DTSTART"] = line
+            elif line.startswith(("DTEND:", "DTEND;")):
+                fields["DTEND"] = line
+            elif line.startswith("SEQUENCE:"):
+                fields["SEQUENCE"] = line[len("SEQUENCE:"):]
+
+        if not fields.get("UID"):
+            raise ValueError("Source iCal missing UID — cannot build CANCEL")
+
+        if attendees is not None:
+            wanted = {a.lower() for a in attendees}
+            kept: list[str] = []
+            matched: set[str] = set()
+            for line in attendee_lines:
+                addr = CalDAVClient._email_from_ical_prop(line).lower()
+                if addr in wanted:
+                    kept.append(line)
+                    matched.add(addr)
+            for addr in sorted(wanted - matched):
+                kept.append(f"ATTENDEE:mailto:{addr}")
+            attendee_lines = kept
+        if not attendee_lines:
+            raise ValueError("No attendees to cancel for")
+
+        try:
+            seq = int(fields.get("SEQUENCE", "0").strip() or "0")
+        except ValueError:
+            seq = 0
+        organizer_line = fields.get(
+            "ORGANIZER", f"ORGANIZER:mailto:{organizer_email}"
+        )
+        if now_iso is None:
+            now_iso = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+
+        out_lines = [
+            "BEGIN:VCALENDAR",
+            "PRODID:-//Courier//AI-Native Calendar//EN",
+            "VERSION:2.0",
+            "METHOD:CANCEL",
+            "BEGIN:VEVENT",
+            f"UID:{fields['UID']}",
+            f"DTSTAMP:{now_iso}",
+            organizer_line,
+            *attendee_lines,
+        ]
+        for key in ("SUMMARY", "DTSTART", "DTEND"):
+            if key in fields:
+                out_lines.append(fields[key])
+        out_lines.append("STATUS:CANCELLED")
+        out_lines.append(f"SEQUENCE:{seq + 1}")
+        out_lines.extend(["END:VEVENT", "END:VCALENDAR"])
+        return "\r\n".join(out_lines) + "\r\n"
+
+    @staticmethod
     def _build_itip_request(
         source_ical: str,
         organizer_email: str,
@@ -1233,6 +1359,26 @@ END:VCALENDAR"""
                 fields[key] = self._to_utc_input(fields[key])
 
         new_ical = self._apply_update_to_ical(event.data, **fields)
+
+        # #78/#81: an update the attendees can see must carry a higher
+        # SEQUENCE (RFC 5546 §2.1.4) so the iTIP REQUEST the server layer
+        # sends supersedes the original invitation. Bump only when this is
+        # a scheduling object (it has — or is being given — attendees),
+        # we are the organizer (or none is recorded: pre-#48 events we
+        # created lack ORGANIZER), and an attendee-visible field changed
+        # (TRANSP/show_as is local display, not scheduling).
+        old_attendees, old_organizer, _ = self._collect_attendees_and_organizer(
+            None, event.data
+        )
+        visible_change = any(
+            k in fields
+            for k in ("summary", "location", "description", "start", "end", "attendees")
+        )
+        is_scheduling = bool(old_attendees or fields.get("attendees"))
+        we_organize = old_organizer in ("", self.account.username)
+        if visible_change and is_scheduling and we_organize:
+            new_ical = self._bump_sequence_and_dtstamp(new_ical)
+
         event.data = new_ical
         event.save()
 

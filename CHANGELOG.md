@@ -5,6 +5,34 @@ All notable changes to Courier are documented here. Format loosely based on
 
 ## [Unreleased]
 
+## [0.9.3] — 2026-11-02
+
+**The full event lifecycle notifies attendees** (closes #78, closes #81).
+
+### Added
+- **`calendar_update` sends iTIP updates.** When the event has attendees
+  and this account is the organizer, an attendee-visible change sends the
+  updated invitation (METHOD:REQUEST, SEQUENCE bumped) to continuing and
+  added attendees; attendees removed from the roster get METHOD:CANCEL.
+  `notify_attendees=false` for a silent edit. The result always carries
+  `notify_status` — the silent half of #78 ("didn't send and didn't say
+  so") is closed too.
+- **`calendar_delete` sends iTIP CANCEL** to all attendees of an
+  organizer-owned event (STATUS:CANCELLED, SEQUENCE superseding), so the
+  event clears from their calendars instead of lingering.
+  `notify_attendees=false` for a silent delete.
+- **`update_event` bumps SEQUENCE + DTSTAMP** (RFC 5546 §2.1.4) on any
+  attendee-visible change to an organizer-owned scheduling object, so
+  receiving clients order updates correctly. `show_as`/TRANSP changes are
+  local display and do not bump.
+- `calendar_move` explicitly does NOT notify — which local calendar holds
+  the event is not attendee-visible.
+
+### Notes
+- RSVP-side PARTSTAT changes remain `calendar_rsvp`'s job; update/delete
+  notifications are organizer-side only (non-organizer events skip with
+  `notify_status: "skipped: not organizer"`).
+
 ## [0.9.2] — 2026-11-02
 
 **Dependency currency + calendar text correctness.** From the 2026-11-02
