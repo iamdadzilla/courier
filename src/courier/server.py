@@ -45,6 +45,11 @@ app = Server(
         "'what have I sent recently' — do NOT use email_search(from=me).\n"
         "  • email_drafts() is the authoritative source for what is actually "
         "in Drafts — never claim a draft exists without checking it.\n"
+        "  • Acting on a draft: draft_send sends it EXACTLY as stored (the "
+        "right tool when a reviewed draft is approved as written — never "
+        "re-type it into email_send); draft_update edits fields and returns "
+        "a NEW draft_id; draft_discard moves drafts to Trash. All three "
+        "refuse non-drafts.\n"
         "  • email_search is general-purpose (including mailbox= for "
         "per-folder listing); prefer the dedicated tools above when they fit.\n"
         "\n"
@@ -854,6 +859,95 @@ TOOLS = [
         },
     ),
     Tool(
+        name="draft_send",
+        description=(
+            "Send an EXISTING draft exactly as stored (#82) — byte-for-byte "
+            "what was reviewed, no re-typing. The sending identity comes "
+            "from the draft's own From header. On success the message moves "
+            "Drafts → Sent atomically. Refuses anything that is not a "
+            "draft. Use this — not a re-composed email_send/email_reply — "
+            "when a reviewed draft is approved as written."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "draft_id": {
+                    "type": "string",
+                    "description": "Draft email id (from email_drafts)",
+                },
+            },
+            "required": ["draft_id"],
+        },
+    ),
+    Tool(
+        name="draft_update",
+        description=(
+            "Edit an existing draft: the named fields are replaced, "
+            "everything else — threading headers, From identity, "
+            "attachments, format — is carried over verbatim (#82). JMAP "
+            "cannot edit in place, so the result contains a NEW draft_id "
+            "and the old id stops existing; always use the returned id "
+            "afterwards. Body without content_type keeps the stored "
+            "draft's format (an HTML draft stays HTML)."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "draft_id": {"type": "string"},
+                "subject": {"type": "string"},
+                "body": {"type": "string"},
+                "to": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {"name": {"type": "string"}, "email": {"type": "string"}},
+                    },
+                },
+                "cc": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {"name": {"type": "string"}, "email": {"type": "string"}},
+                    },
+                },
+                "bcc": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {"name": {"type": "string"}, "email": {"type": "string"}},
+                    },
+                },
+                "content_type": {
+                    "type": "string",
+                    "enum": ["text/plain", "text/html"],
+                    "description": (
+                        "Only with body. Omit to keep the stored draft's format."
+                    ),
+                },
+                "attachment_paths": _ATTACHMENT_PATHS_SCHEMA,
+            },
+            "required": ["draft_id"],
+        },
+    ),
+    Tool(
+        name="draft_discard",
+        description=(
+            "Move drafts to Trash (#82). Reversible — nothing is destroyed. "
+            "Refuses the whole batch if any id is not actually a draft."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "draft_ids": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Draft email ids (from email_drafts)",
+                },
+            },
+            "required": ["draft_ids"],
+        },
+    ),
+    Tool(
         name="email_send",
         description=(
             "Send an email immediately. Optionally attach files by local path. "
@@ -1647,6 +1741,30 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
             ids = _ensure_list(arguments["email_ids"])
             await jmap.mark_read(ids)
             return _text(f"Marked {len(ids)} emails as read")
+
+        elif name == "draft_send":
+            jmap = await _get_jmap()
+            sent_id = await jmap.send_draft(arguments["draft_id"])
+            return _text({"sent": True, "email_id": sent_id})
+
+        elif name == "draft_update":
+            jmap = await _get_jmap()
+            kwargs: dict[str, Any] = {}
+            for k in ("subject", "body", "content_type"):
+                if k in arguments:
+                    kwargs[k] = arguments[k]
+            for k in ("to", "cc", "bcc"):
+                if k in arguments:
+                    kwargs[k] = _ensure_list(arguments[k])
+            paths = _attachment_paths_arg(arguments)
+            if paths is not None:
+                kwargs["attachment_paths"] = paths
+            return _text(await jmap.update_draft(arguments["draft_id"], **kwargs))
+
+        elif name == "draft_discard":
+            jmap = await _get_jmap()
+            ids = _ensure_list(arguments["draft_ids"])
+            return _text(await jmap.discard_drafts(ids))
 
         elif name == "email_draft":
             jmap = await _get_jmap()

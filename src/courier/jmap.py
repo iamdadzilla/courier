@@ -1967,6 +1967,281 @@ class JMAPClient:
         ])
         return draft_id
 
+    async def _require_draft(self, email_id: str) -> dict[str, Any]:
+        """Fetch an email's full JMAP properties; raise loudly if not a draft.
+
+        The draft-lifecycle tools (#82) act ONLY on drafts: the email must
+        carry the ``$draft`` keyword or live in the Drafts role mailbox.
+        This guard is what keeps ``draft_send`` from ever being pointed at
+        an arbitrary stored email.
+        """
+        drafts_id = await self.get_mailbox_id("drafts")
+        responses = await self._call([
+            [
+                "Email/get",
+                {
+                    "accountId": self.session.account_id,
+                    "ids": [email_id],
+                    "properties": [
+                        "id", "keywords", "mailboxIds", "from", "to", "cc",
+                        "bcc", "subject", "messageId", "inReplyTo",
+                        "references", "textBody", "htmlBody", "attachments",
+                        "bodyValues",
+                    ],
+                    "fetchAllBodyValues": True,
+                },
+                "0",
+            ],
+        ])
+        emails = responses[0][1].get("list") or []
+        if not emails:
+            raise ValueError(f"Email not found: {email_id!r}")
+        email = emails[0]
+        keywords = email.get("keywords") or {}
+        mailbox_ids = email.get("mailboxIds") or {}
+        if not keywords.get("$draft") and not mailbox_ids.get(drafts_id):
+            raise ValueError(
+                f"{email_id!r} is not a draft (no $draft keyword, not in "
+                "Drafts) — the draft tools act only on drafts"
+            )
+        return email
+
+    async def send_draft(self, draft_id: str) -> str:
+        """Send an existing draft exactly as stored (#82).
+
+        The submission references the stored Email — nothing is re-typed,
+        so what was reviewed is what goes out. The sending identity is
+        resolved from the draft's own From header (unknown identity raises,
+        per #47 — never a silent fallback). On success the same
+        ``onSuccessUpdateEmail`` patch as ``send_email`` moves the message
+        Drafts → Sent and clears ``$draft`` atomically. Returns the email
+        id (unchanged by submission).
+        """
+        draft = await self._require_draft(draft_id)
+        from_list = draft.get("from") or []
+        from_addr = (from_list[0] or {}).get("email") if from_list else None
+        sender = await self._resolve_identity(from_addr)
+
+        drafts_id = await self.get_mailbox_id("drafts")
+        sent_id = await self.get_mailbox_id("sent")
+        responses = await self._call([
+            [
+                "EmailSubmission/set",
+                {
+                    "accountId": self.session.account_id,
+                    "create": {
+                        "send": {
+                            "identityId": sender["id"],
+                            "emailId": draft_id,
+                        }
+                    },
+                    "onSuccessUpdateEmail": {
+                        "#send": {
+                            f"mailboxIds/{drafts_id}": None,
+                            f"mailboxIds/{sent_id}": True,
+                            "keywords/$draft": None,
+                        },
+                    },
+                },
+                "0",
+            ],
+        ])
+        result = responses[0][1]
+        created = (result.get("created") or {}).get("send")
+        if not created:
+            not_created = (result.get("notCreated") or {}).get("send") or {}
+            raise ValueError(
+                f"Draft send failed: {not_created.get('type', 'unknown error')} "
+                f"{not_created.get('description', '')}".strip()
+            )
+        return draft_id
+
+    async def update_draft(
+        self,
+        draft_id: str,
+        *,
+        to: list[dict[str, str]] | None = None,
+        cc: list[dict[str, str]] | None = None,
+        bcc: list[dict[str, str]] | None = None,
+        subject: str | None = None,
+        body: str | None = None,
+        content_type: str | None = None,
+        attachment_paths: list[str] | None = None,
+    ) -> dict[str, str]:
+        """Replace named fields on a draft; keep everything else (#82).
+
+        JMAP cannot edit an Email in place, so this creates a replacement
+        draft and then destroys the original. **Two calls, deliberately**:
+        a combined create+destroy in one ``Email/set`` would destroy the
+        original even when the create fails (JMAP /set has no rollback),
+        and losing a reviewed draft is worse than briefly having two. The
+        destroy runs only after the create is confirmed; if the destroy
+        then fails, the result carries a ``warning`` naming the stale copy.
+
+        Threading (``messageId`` / ``inReplyTo`` / ``references``), the
+        From identity, and any field not named are carried over verbatim.
+        When ``body`` is given without ``content_type``, the stored
+        draft's format wins (an HTML draft stays HTML). The returned
+        ``draft_id`` is NEW — the old id is gone.
+        """
+        old = await self._require_draft(draft_id)
+        drafts_id = await self.get_mailbox_id("drafts")
+        email_obj: dict[str, Any] = {
+            "mailboxIds": {drafts_id: True},
+            "keywords": {"$draft": True},
+        }
+
+        old_values = old.get("bodyValues") or {}
+        if body is not None:
+            if content_type is None:
+                parts = (old.get("htmlBody") or []) + (old.get("textBody") or [])
+                had_html = any(p.get("type") == "text/html" for p in parts)
+                content_type = "text/html" if had_html else "text/plain"
+            text_body, html_body, body_values = _build_email_body(
+                body=body, content_type=content_type,
+            )
+            email_obj["textBody"] = text_body
+            email_obj["bodyValues"] = body_values
+            if html_body is not None:
+                email_obj["htmlBody"] = html_body
+        else:
+            if content_type is not None:
+                raise ValueError(
+                    "content_type without body has no effect — pass body too"
+                )
+            # Carry the stored parts verbatim, by partId.
+            body_values: dict[str, Any] = {}
+            text_parts: list[dict[str, str]] = []
+            for p in old.get("textBody") or []:
+                pid = p.get("partId")
+                if pid and pid in old_values:
+                    text_parts.append({"partId": pid, "type": p.get("type", "text/plain")})
+                    body_values[pid] = {"value": old_values[pid].get("value", "")}
+            seen = {p["partId"] for p in text_parts}
+            html_parts: list[dict[str, str]] = []
+            for p in old.get("htmlBody") or []:
+                pid = p.get("partId")
+                if pid and pid not in seen and pid in old_values:
+                    html_parts.append({"partId": pid, "type": p.get("type", "text/html")})
+                    body_values[pid] = {"value": old_values[pid].get("value", "")}
+            if not text_parts:
+                text_parts = [{"partId": "body", "type": "text/plain"}]
+                body_values["body"] = {"value": ""}
+            email_obj["textBody"] = text_parts
+            if html_parts:
+                email_obj["htmlBody"] = html_parts
+            email_obj["bodyValues"] = body_values
+
+        email_obj["to"] = to if to is not None else (old.get("to") or [])
+        if cc is not None:
+            email_obj["cc"] = cc
+        elif old.get("cc"):
+            email_obj["cc"] = old["cc"]
+        if bcc is not None:
+            email_obj["bcc"] = bcc
+        elif old.get("bcc"):
+            email_obj["bcc"] = old["bcc"]
+        email_obj["subject"] = (
+            subject if subject is not None else (old.get("subject") or "")
+        )
+        if old.get("from"):
+            email_obj["from"] = old["from"]
+        for key in ("messageId", "inReplyTo", "references"):
+            if old.get(key):
+                email_obj[key] = old[key]
+
+        if attachment_paths is not None:
+            raw_atts = await self._attachments_from_paths(attachment_paths, None) or []
+        else:
+            raw_atts = [a for a in (old.get("attachments") or []) if a.get("blobId")]
+        if raw_atts:
+            email_obj["attachments"] = [
+                {
+                    "blobId": a["blobId"],
+                    "type": a.get("type", "application/octet-stream"),
+                    "name": a.get("name", ""),
+                    "disposition": a.get("disposition", "attachment"),
+                    **({"size": a["size"]} if "size" in a else {}),
+                }
+                for a in raw_atts
+            ]
+
+        responses = await self._call([
+            [
+                "Email/set",
+                {
+                    "accountId": self.session.account_id,
+                    "create": {"new": email_obj},
+                },
+                "0",
+            ],
+        ])
+        result = responses[0][1]
+        created = (result.get("created") or {}).get("new")
+        if not created:
+            not_created = (result.get("notCreated") or {}).get("new") or {}
+            raise ValueError(
+                "Draft update failed (original draft untouched): "
+                f"{not_created.get('type', 'unknown error')} "
+                f"{not_created.get('description', '')}".strip()
+            )
+        new_id = created.get("id", "")
+
+        out: dict[str, str] = {"draft_id": new_id, "replaced_draft_id": draft_id}
+        destroy_resp = await self._call([
+            [
+                "Email/set",
+                {
+                    "accountId": self.session.account_id,
+                    "destroy": [draft_id],
+                },
+                "0",
+            ],
+        ])
+        destroyed = destroy_resp[0][1].get("destroyed") or []
+        if draft_id not in destroyed:
+            out["warning"] = (
+                f"updated draft created as {new_id!r}, but the old draft "
+                f"{draft_id!r} could not be destroyed — discard it manually "
+                "or the sweeps will report a stale pending draft"
+            )
+        return out
+
+    async def discard_drafts(self, draft_ids: list[str]) -> dict[str, Any]:
+        """Move drafts to Trash (#82). Reversible — nothing is destroyed.
+
+        Refuses the whole batch if ANY id is missing or is not a draft:
+        a discard tool that silently trashes real mail is how archives
+        disappear.
+        """
+        drafts_id = await self.get_mailbox_id("drafts")
+        responses = await self._call([
+            [
+                "Email/get",
+                {
+                    "accountId": self.session.account_id,
+                    "ids": draft_ids,
+                    "properties": ["id", "keywords", "mailboxIds"],
+                },
+                "0",
+            ],
+        ])
+        emails = {e["id"]: e for e in (responses[0][1].get("list") or [])}
+        missing = [i for i in draft_ids if i not in emails]
+        non_drafts = [
+            i for i, e in emails.items()
+            if not (e.get("keywords") or {}).get("$draft")
+            and not (e.get("mailboxIds") or {}).get(drafts_id)
+        ]
+        if missing or non_drafts:
+            raise ValueError(
+                "Refusing to discard: "
+                + (f"not found: {missing}; " if missing else "")
+                + (f"not drafts: {non_drafts}" if non_drafts else "")
+            )
+        await self.trash(draft_ids)
+        return {"discarded": draft_ids, "moved_to": "Trash"}
+
     async def reply_to(
         self,
         email_id: str,

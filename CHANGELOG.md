@@ -5,6 +5,31 @@ All notable changes to Courier are documented here. Format loosely based on
 
 ## [Unreleased]
 
+## [0.9.4] — 2026-11-02
+
+**Act on existing drafts** (closes #82). The review loop — the agent
+drafts, the human approves — previously ended in a workaround: re-type
+the body into a fresh send, then trash the original. What went out was a
+copy, not the draft that was approved.
+
+### Added
+- **`draft_send(draft_id)`** — submits the stored draft byte-for-byte
+  (JMAP `EmailSubmission/set` + atomic Drafts → Sent move). The sending
+  identity comes from the draft's own From header; unknown identities
+  raise (#47 semantics). Trust tier: `correspond`.
+- **`draft_update(draft_id, …)`** — named fields replace; threading
+  headers, From identity, format, and attachments carry over verbatim.
+  Returns a NEW `draft_id` (JMAP cannot edit in place). Create is
+  verified **before** the old draft is destroyed — a failed update can
+  duplicate a draft but never lose one. Trust tier: `file`.
+- **`draft_discard(draft_ids)`** — moves drafts to Trash (reversible).
+  Trust tier: `file`.
+- All three refuse anything that is not a draft (`$draft` keyword or
+  Drafts-role membership required) — `draft_send` can never be pointed
+  at an arbitrary stored email.
+- Server instructions now route "send the draft that was approved" to
+  `draft_send`, never a re-composed send.
+
 ## [0.9.3] — 2026-11-02
 
 **The full event lifecycle notifies attendees** (closes #78, closes #81).
