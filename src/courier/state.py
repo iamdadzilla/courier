@@ -23,6 +23,10 @@ class WatermarkInfo:
     last_seen_date: str  # ISO 8601
     last_seen_email_id: str
     updated_at: str
+    # #87: watermarks are scoped per consumer ("triage", "sweep-mid", …) so
+    # one caller's check never hides mail from another. Rows written before
+    # v0.9.5 migrate to the "default" consumer.
+    consumer: str = "default"
 
 
 class StateStore:
@@ -41,10 +45,11 @@ class StateStore:
             CREATE TABLE IF NOT EXISTS watermarks (
                 account_id TEXT NOT NULL,
                 mailbox_id TEXT NOT NULL,
+                consumer TEXT NOT NULL DEFAULT 'default',
                 last_seen_date TEXT NOT NULL,
                 last_seen_email_id TEXT NOT NULL DEFAULT '',
                 updated_at TEXT NOT NULL,
-                PRIMARY KEY (account_id, mailbox_id)
+                PRIMARY KEY (account_id, mailbox_id, consumer)
             );
 
             CREATE TABLE IF NOT EXISTS triage (
@@ -76,34 +81,79 @@ class StateStore:
             );
         """)
 
+        # #87 migration: databases created before v0.9.5 key watermarks on
+        # (account_id, mailbox_id) only. SQLite cannot alter a primary key,
+        # so rebuild the table, preserving existing rows as the 'default'
+        # consumer (exactly what they meant before scoping existed).
+        cols = {r[1] for r in self._conn.execute("PRAGMA table_info(watermarks)")}
+        if "consumer" not in cols:
+            self._conn.executescript("""
+                ALTER TABLE watermarks RENAME TO watermarks_pre_v095;
+                CREATE TABLE watermarks (
+                    account_id TEXT NOT NULL,
+                    mailbox_id TEXT NOT NULL,
+                    consumer TEXT NOT NULL DEFAULT 'default',
+                    last_seen_date TEXT NOT NULL,
+                    last_seen_email_id TEXT NOT NULL DEFAULT '',
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (account_id, mailbox_id, consumer)
+                );
+                INSERT INTO watermarks
+                    (account_id, mailbox_id, consumer, last_seen_date,
+                     last_seen_email_id, updated_at)
+                SELECT account_id, mailbox_id, 'default', last_seen_date,
+                       last_seen_email_id, updated_at
+                FROM watermarks_pre_v095;
+                DROP TABLE watermarks_pre_v095;
+            """)
+            self._conn.commit()
+
     def _now(self) -> str:
         return datetime.now(timezone.utc).isoformat()
 
     # ── Watermarks ───────────────────────────────────────────────────
 
-    def get_watermark(self, account_id: str, mailbox_id: str) -> WatermarkInfo | None:
-        """Get the watermark for a mailbox."""
+    def get_watermark(
+        self, account_id: str, mailbox_id: str, consumer: str = "default",
+    ) -> WatermarkInfo | None:
+        """Get the watermark for a mailbox, scoped to one consumer (#87)."""
         row = self._conn.execute(
-            "SELECT * FROM watermarks WHERE account_id = ? AND mailbox_id = ?",
-            (account_id, mailbox_id),
+            "SELECT * FROM watermarks"
+            " WHERE account_id = ? AND mailbox_id = ? AND consumer = ?",
+            (account_id, mailbox_id, consumer),
         ).fetchone()
         if not row:
             return None
         return WatermarkInfo(**dict(row))
 
+    def list_watermarks(self, account_id: str | None = None) -> list[WatermarkInfo]:
+        """All watermarks, labeled by consumer — for courier_status (#87)."""
+        if account_id:
+            rows = self._conn.execute(
+                "SELECT * FROM watermarks WHERE account_id = ?"
+                " ORDER BY consumer, mailbox_id",
+                (account_id,),
+            ).fetchall()
+        else:
+            rows = self._conn.execute(
+                "SELECT * FROM watermarks ORDER BY consumer, mailbox_id"
+            ).fetchall()
+        return [WatermarkInfo(**dict(r)) for r in rows]
+
     def set_watermark(
-        self, account_id: str, mailbox_id: str, last_seen_date: str, last_seen_email_id: str = ""
+        self, account_id: str, mailbox_id: str, last_seen_date: str,
+        last_seen_email_id: str = "", consumer: str = "default",
     ) -> None:
-        """Update the watermark for a mailbox."""
+        """Update one consumer's watermark for a mailbox (#87)."""
         self._conn.execute(
             """INSERT INTO watermarks
-            (account_id, mailbox_id, last_seen_date, last_seen_email_id, updated_at)
-            VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT (account_id, mailbox_id) DO UPDATE SET
+            (account_id, mailbox_id, consumer, last_seen_date, last_seen_email_id, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT (account_id, mailbox_id, consumer) DO UPDATE SET
                 last_seen_date = excluded.last_seen_date,
                 last_seen_email_id = excluded.last_seen_email_id,
                 updated_at = excluded.updated_at""",
-            (account_id, mailbox_id, last_seen_date, last_seen_email_id, self._now()),
+            (account_id, mailbox_id, consumer, last_seen_date, last_seen_email_id, self._now()),
         )
         self._conn.commit()
 

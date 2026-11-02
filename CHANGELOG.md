@@ -5,6 +5,34 @@ All notable changes to Courier are documented here. Format loosely based on
 
 ## [Unreleased]
 
+## [0.9.5] — 2026-11-02
+
+**Consumer-scoped watermarks** (closes #87). `email_new` kept one
+watermark per mailbox and every caller shared it — on a host where a
+15-minute triage cron and an hourly sweep both call it, the cron took the
+mail and the sweep saw 0 (two weeks of documented misses, all caught by
+the slower `email_inbox` fallback).
+
+### Fixed
+- **Watermarks are keyed `(account_id, mailbox_id, consumer)`.** Pass
+  `consumer="sweep-mid"` (MCP tool and Python `Client.email_new`) and your
+  checks never race another process's. Callers that pass nothing keep
+  today's shared `"default"` watermark — no behavior change. Databases
+  created before 0.9.5 migrate in place; existing rows become the
+  `default` consumer.
+
+### Added
+- **`advance=false` peek mode** on `email_new` — read past the watermark
+  without moving it, then advance only after the mail is actually
+  processed.
+- **`courier_status` labels its watermarks**: a `watermarks` list
+  (`consumer`, `mailbox_id`, `last_seen_date`, `updated_at`) plus
+  `db_path`, so "which host and which consumer is this timestamp?" has an
+  answer. `last_email_check` remains (the default consumer's inbox mark —
+  what it always meant).
+- `email_new` results now say which `consumer` they served and whether the
+  watermark advanced.
+
 ## [0.9.4] — 2026-11-02
 
 **Act on existing drafts** (closes #82). The review loop — the agent

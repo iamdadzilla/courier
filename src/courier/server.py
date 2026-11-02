@@ -34,7 +34,10 @@ app = Server(
         "\n"
         "Email — recurring checks:\n"
         "  • email_new (watermark-based) is the default for 'what's new since "
-        "last check' — payload is tiny and idempotent across runs.\n"
+        "last check' — payload is tiny and idempotent across runs. Watermarks "
+        "are PER CONSUMER (#87): pass consumer='<stable-name>' or you share "
+        "state with every other process on this database and their call "
+        "hides mail from yours; advance=false peeks without consuming.\n"
         "  • email_inbox is a triage surface: 200-char snippets, not full bodies. "
         "Default limit is 100. Check `_meta.saturated` to detect truncation.\n"
         "  • email_read(email_id) for any specific message that needs the full "
@@ -594,12 +597,32 @@ TOOLS = [
     ),
     Tool(
         name="email_new",
-        description="Get emails received since last check (watermark-based). "
-        "First call returns recent emails and sets watermark.",
+        description=(
+            "Get emails received since THIS CONSUMER's last check "
+            "(watermark-based). Watermarks are scoped per consumer (#87): "
+            "pass a stable consumer name (e.g. 'sweep-mid') or you share "
+            "the 'default' watermark with every other process using this "
+            "database — their call hides mail from yours. advance=false "
+            "peeks without moving the watermark. First call returns recent "
+            "emails and sets the watermark."
+        ),
         inputSchema={
             "type": "object",
             "properties": {
                 "limit": {"type": "integer", "default": 50},
+                "consumer": {
+                    "type": "string",
+                    "default": "default",
+                    "description": (
+                        "Stable caller name scoping the watermark "
+                        "(e.g. 'sweep-mid', 'triage')."
+                    ),
+                },
+                "advance": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": "False = peek without moving the watermark.",
+                },
             },
         },
     ),
@@ -1616,27 +1639,38 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
             state = _get_state()
             account_id = jmap.session.account_id
             inbox_id = await jmap.get_mailbox_id("inbox")
+            consumer = arguments.get("consumer", "default")
+            advance = arguments.get("advance", True)
 
-            watermark = state.get_watermark(account_id, inbox_id)
+            watermark = state.get_watermark(account_id, inbox_id, consumer)
             emails = await jmap.list_emails(
                 mailbox_id=inbox_id,
                 limit=arguments.get("limit", 50),
             )
 
             if watermark:
-                # Filter to only emails after watermark
+                # Filter to only emails after this consumer's watermark (#87)
                 emails = [e for e in emails if e.date > watermark.last_seen_date]
 
-            # Update watermark
-            if emails:
+            if emails and advance:
                 newest = max(emails, key=lambda e: e.date)
-                state.set_watermark(account_id, inbox_id, newest.date, newest.id)
+                state.set_watermark(
+                    account_id, inbox_id, newest.date, newest.id,
+                    consumer=consumer,
+                )
 
             if not emails:
-                return _text({"new_emails": 0, "message": "No new emails since last check"})
+                return _text({
+                    "new_emails": 0, "consumer": consumer,
+                    "message": "No new emails since last check",
+                })
 
             buckets = classify_batch(emails, state, account_id)
-            result = {"new_emails": len(emails)}
+            result = {
+                "new_emails": len(emails),
+                "consumer": consumer,
+                "watermark_advanced": bool(advance),
+            }
             for classification, items in buckets.items():
                 if items:
                     result[classification] = [
@@ -2135,7 +2169,23 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
                 "caldav_connected": caldav_connected,
             }
 
-            # Include watermark info
+            # #87: watermarks are consumer-scoped and belong to THIS host's
+            # database — label every one instead of a single bare timestamp.
+            status["db_path"] = str(config.db_path)
+            try:
+                status["watermarks"] = [
+                    {
+                        "consumer": wm.consumer,
+                        "mailbox_id": wm.mailbox_id,
+                        "last_seen_date": wm.last_seen_date,
+                        "updated_at": wm.updated_at,
+                    }
+                    for wm in state.list_watermarks()
+                ]
+            except Exception:
+                pass
+            # Back-compat: the default consumer's inbox watermark, which is
+            # what this key always actually meant.
             if _jmap and _jmap.session:
                 try:
                     inbox_id = await _jmap.get_mailbox_id("inbox")

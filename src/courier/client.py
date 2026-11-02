@@ -24,7 +24,8 @@ Design notes
   liveness, and swallows failures into a ``False`` flag rather than
   raising (the whole point of a health check).
 
-* **Shared watermark DB.** ``email_new()`` reads/writes the same
+* **Shared watermark DB.** Consumer-scoped since #87 — pass
+  ``consumer="…"``. ``email_new()`` reads/writes the same
   ``courier.db`` rows the MCP server uses, so library and MCP runs
   don't double-fetch.
 
@@ -200,26 +201,32 @@ class Client:
 
         return self._run(_do)
 
-    def email_new(self, limit: int = 50) -> list[Email]:
-        """Inbox emails since the last call (watermark-driven).
+    def email_new(
+        self, limit: int = 50, consumer: str = "default", advance: bool = True,
+    ) -> list[Email]:
+        """Inbox emails since this CONSUMER's last call (watermark-driven).
 
-        Advances the watermark on the way out, so the next call only
-        returns what arrived in between.
+        Watermarks are scoped per consumer (#87): pass a stable name
+        (``consumer="triage"``) or you share state with every other
+        process using the same ``courier.db`` — their call hides mail
+        from yours. ``advance=False`` peeks without consuming, so a
+        caller can advance only after it has actually processed the mail.
         """
         async def _do() -> list[Email]:
             jmap = await self._ensure_jmap()
             account_id = jmap.session.account_id
             inbox_id = await jmap.get_mailbox_id("inbox")
-            watermark = self._state.get_watermark(account_id, inbox_id)
+            watermark = self._state.get_watermark(account_id, inbox_id, consumer)
             emails = await jmap.list_emails(mailbox_id=inbox_id, limit=limit)
             if watermark:
                 emails = [
                     e for e in emails if e.date > watermark.last_seen_date
                 ]
-            if emails:
+            if emails and advance:
                 newest = max(emails, key=lambda e: e.date)
                 self._state.set_watermark(
                     account_id, inbox_id, newest.date, newest.id,
+                    consumer=consumer,
                 )
             names = await self._mailbox_names(jmap)
             return [_to_client_email(e, names) for e in emails]
