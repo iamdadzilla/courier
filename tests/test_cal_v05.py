@@ -133,27 +133,35 @@ class TestApplyUpdateToIcal:
 
     # ── CRLF injection guards (fix #1) ───────────────────────────────
 
-    def test_rejects_crlf_in_summary(self):
-        ical = _ical()
-        with pytest.raises(ValueError, match="must not contain newlines"):
-            CalDAVClient._apply_update_to_ical(
-                ical, summary="Title\r\nX-EVIL:pwned",
-            )
+    # Contract superseded 2026-11-02 (#77): newlines in TEXT values are now
+    # ESCAPED per RFC 5545 §3.3.11 instead of rejected. The property these
+    # tests protect is unchanged — no raw newline may reach the iCal stream,
+    # so injection stays impossible — but multi-line descriptions are legal.
 
-    def test_rejects_lf_in_summary(self):
+    def test_escapes_crlf_in_summary_no_injection(self):
         ical = _ical()
-        with pytest.raises(ValueError, match="must not contain newlines"):
-            CalDAVClient._apply_update_to_ical(ical, summary="Title\ninjected")
+        out = CalDAVClient._apply_update_to_ical(
+            ical, summary="Title\r\nX-EVIL:pwned",
+        )
+        assert "SUMMARY:Title\\nX-EVIL:pwned" in out
+        assert not any(
+            line.startswith("X-EVIL") for line in out.splitlines()
+        ), "newline escaped — no injected property line may exist"
 
-    def test_rejects_newline_in_location(self):
+    def test_escapes_lf_in_summary(self):
         ical = _ical()
-        with pytest.raises(ValueError, match="must not contain newlines"):
-            CalDAVClient._apply_update_to_ical(ical, location="Room\n42")
+        out = CalDAVClient._apply_update_to_ical(ical, summary="Title\ninjected")
+        assert "SUMMARY:Title\\ninjected" in out
 
-    def test_rejects_newline_in_description(self):
+    def test_escapes_newline_in_location(self):
         ical = _ical()
-        with pytest.raises(ValueError, match="must not contain newlines"):
-            CalDAVClient._apply_update_to_ical(ical, description="a\nb")
+        out = CalDAVClient._apply_update_to_ical(ical, location="Room\n42")
+        assert "LOCATION:Room\\n42" in out
+
+    def test_escapes_newline_in_description(self):
+        ical = _ical()
+        out = CalDAVClient._apply_update_to_ical(ical, description="a\nb")
+        assert "DESCRIPTION:a\\nb" in out
 
     def test_rejects_newline_in_attendee(self):
         ical = _ical()

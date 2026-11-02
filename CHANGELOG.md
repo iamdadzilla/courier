@@ -5,6 +5,36 @@ All notable changes to Courier are documented here. Format loosely based on
 
 ## [Unreleased]
 
+## [0.9.2] — 2026-11-02
+
+**Dependency currency + calendar text correctness.** From the 2026-11-02
+repo review.
+
+### Fixed
+- **iCal TEXT values are escaped per RFC 5545 §3.3.11** (closes #77).
+  `calendar_create` interpolated raw values (a description containing a
+  newline could inject arbitrary properties into the stored event — and
+  from there into the iTIP REQUEST sent to attendees); `calendar_update`
+  rejected every newline instead. Both paths now escape `\`, newline,
+  `;`, and `,`. Multi-line descriptions work; injection cannot.
+- **python-caldav ≥3 deprecations removed** (closes #15). `date_search` →
+  `search(event=True, …)`; the deprecated `Calendar.name` property is no
+  longer read anywhere — calendars discovered by Courier's own PROPFIND
+  carry their display name on the object. Verified live against
+  python-caldav 3.7.0 with zero deprecation warnings.
+
+### Added
+- **`attendee_status` on calendar events**: a `{email: PARTSTAT}` map
+  (ACCEPTED / TENTATIVE / DECLINED / NEEDS-ACTION) for attendees whose
+  ATTENDEE line carries one — RSVP state is readable without opening the
+  reply mail. Emitted by every event-returning tool when non-empty.
+
+### Changed
+- CI now tests Python 3.11–3.14 (classifiers updated to match); GitHub
+  Actions bumped (checkout v7, setup-python v7, artifact actions v7/v8).
+  Test toolchain verified on pytest 9 / pytest-asyncio 1.4 / ruff 0.17;
+  full suite green on httpx 0.28 and caldav 3.7.
+
 ## [0.9.1] — 2026-09-11
 
 **Reply and draft attachments.**

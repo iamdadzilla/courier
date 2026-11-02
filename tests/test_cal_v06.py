@@ -123,6 +123,10 @@ class TestCalendarUpdateFoldedSummary:
         "Acme In-Person — Springfield, the lead facilitating with a colleague observing"
     )
     REPORTED_NEW = "Acme Virtual — Springfield AM+PM (a colleague facilitating, the lead producing)"
+    # Since #77 (2026-11-02) TEXT values are escaped per RFC 5545 §3.3.11 on
+    # write, so the stored SUMMARY carries an escaped comma. vobject
+    # unescapes on read — the round-tripped value is unchanged.
+    REPORTED_NEW_STORED = REPORTED_NEW.replace(",", "\\,")
 
     def test_summary_shrink_replaces_does_not_append_tail(self):
         """The exact reported scenario: long folded SUMMARY → shorter SUMMARY.
@@ -138,7 +142,7 @@ class TestCalendarUpdateFoldedSummary:
             if line.startswith("SUMMARY:")
         ]
         assert len(summary_lines) == 1, f"expected exactly 1 SUMMARY line, got {summary_lines}"
-        assert summary_lines[0].rstrip("\r") == f"SUMMARY:{self.REPORTED_NEW}"
+        assert summary_lines[0].rstrip("\r") == f"SUMMARY:{self.REPORTED_NEW_STORED}"
 
         # No orphan continuation lines (would start with space or tab)
         # remain anywhere in the output — those would unfold against the
@@ -164,7 +168,7 @@ class TestCalendarUpdateFoldedSummary:
             raise AssertionError("no SUMMARY line found")
 
         assert summary_of(once) == summary_of(twice)
-        assert summary_of(twice) == f"SUMMARY:{self.REPORTED_NEW}"
+        assert summary_of(twice) == f"SUMMARY:{self.REPORTED_NEW_STORED}"
 
     def test_location_shrink_on_folded_line(self):
         """Same bug class as SUMMARY — LOCATION goes through the same walk."""
