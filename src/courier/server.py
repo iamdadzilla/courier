@@ -68,6 +68,10 @@ app = Server(
         "send.\n"
         "  • email_archive / email_trash / email_mark_read / email_move / "
         "email_label are batch-friendly.\n"
+        "  • Before email_label with a tag that may not exist yet, call "
+        "mailbox_create (idempotent, subscribed by default) so the folder "
+        "exists and shows in Fastmail apps. mailbox_update renames, moves, or "
+        "(un)subscribes; there is no delete — removing a folder stays manual.\n"
         "\n"
         "Contacts:\n"
         "  • contact_lookup(address) / contact_search(query) for reads — "
@@ -1398,6 +1402,60 @@ TOOLS = [
         },
     ),
     Tool(
+        name="mailbox_create",
+        description=(
+            "Create a mailbox (folder/label), idempotently (#89). If a mailbox "
+            "with the same name already exists under the same parent — compared "
+            "after trimming, collapsing whitespace, and case-folding — the "
+            "EXISTING one is returned with created=false and is not renamed. "
+            "New mailboxes are subscribed by default so they show in Fastmail "
+            "web and iOS; pass subscribe=false to opt out. parent accepts a "
+            "mailbox ID, name, or path ('01-Projects/Cargill'); omit for top "
+            "level. name is a single leaf (no '/'). Names that collide with a "
+            "system mailbox (Inbox, Sent, Drafts, Trash, Junk, Archive...) at "
+            "top level are refused. There is no delete tool: removing a "
+            "mailbox stays manual. Call this before email_label when a tag "
+            "may not exist yet."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "Leaf name; no '/'"},
+                "parent": {
+                    "type": "string",
+                    "description": "Parent mailbox ID, name, or path. Omit for top level.",
+                },
+                "subscribe": {"type": "boolean", "default": True},
+            },
+            "required": ["name"],
+        },
+    ),
+    Tool(
+        name="mailbox_update",
+        description=(
+            "Rename, move, or change subscription of an existing mailbox (#89). "
+            "The mailbox id never changes. mailbox accepts an ID, name, or path "
+            "('01-Projects/Cargill'). parent moves it (ID, name, or path; empty "
+            "string moves to top level; omit to leave unchanged). A rename or "
+            "move that collides with another mailbox under the destination "
+            "parent is refused. System mailboxes (any with a role: inbox, sent, "
+            "drafts, trash, junk, archive...) are refused. No delete tool."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "mailbox": {"type": "string", "description": "Mailbox ID, name, or path"},
+                "name": {"type": "string", "description": "New leaf name; no '/'"},
+                "parent": {
+                    "type": "string",
+                    "description": "New parent ID, name, or path; '' = top level",
+                },
+                "subscribe": {"type": "boolean"},
+            },
+            "required": ["mailbox"],
+        },
+    ),
+    Tool(
         name="email_reply",
         description=(
             "Reply to an email with proper threading (In-Reply-To, References, "
@@ -2076,6 +2134,23 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
             labels = _ensure_list(arguments["labels"])
             add = arguments.get("add", True)
             return _text(await jmap.set_mailbox_memberships(ids, labels, add=add))
+
+        elif name == "mailbox_create":
+            jmap = await _get_jmap()
+            return _text(await jmap.mailbox_create(
+                arguments["name"],
+                parent=arguments.get("parent") or None,
+                subscribe=arguments.get("subscribe", True),
+            ))
+
+        elif name == "mailbox_update":
+            jmap = await _get_jmap()
+            return _text(await jmap.mailbox_update(
+                arguments["mailbox"],
+                name=arguments.get("name"),
+                parent=arguments.get("parent"),
+                subscribe=arguments.get("subscribe"),
+            ))
 
         elif name == "email_reply":
             jmap = await _get_jmap()

@@ -5,6 +5,28 @@ All notable changes to Courier are documented here. Format loosely based on
 
 ## [Unreleased]
 
+## [0.9.6] — 2026-11-03
+
+**Create and organize mailboxes** (closes #89, folds in #80). A new tag
+used to need a hand-made folder or a raw JMAP call, and a folder made that
+way came out unsubscribed — hidden in Fastmail web and iOS.
+
+### Added
+- **`mailbox_create(name, parent?, subscribe=true)`** — idempotent. A
+  sibling whose name matches after trimming, collapsing whitespace, and
+  Unicode casefold is returned as-is (`created: false`), never renamed.
+  New names are stored trimmed. `parent` takes an ID, name, or path, like
+  `email_move`. Subscribed by default. Tier: `file`.
+- **`mailbox_update(mailbox, name?, parent?, subscribe?)`** — rename, move,
+  or change subscription; the ID never changes. A rename or move that
+  collides with a sibling is refused. Tier: `file`.
+- Both refuse system (role) mailboxes; no delete tool in this release.
+- `Mailbox/set` failures (`forbidden`, `accountReadOnly`, ...) raise an
+  error naming the JMAP error type and, for permission errors, saying the
+  configured token cannot modify mailboxes.
+- Server instructions route "tag may not exist yet" to `mailbox_create`
+  before `email_label`.
+
 ## [0.9.5] — 2026-11-02
 
 **Consumer-scoped watermarks** (closes #87). `email_new` kept one

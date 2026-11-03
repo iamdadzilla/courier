@@ -915,6 +915,217 @@ class JMAPClient:
             raise RuntimeError(f"Mailbox create failed ({err_type}): {err_desc}")
         return created["new"]["id"]
 
+    # ── Mailbox create / update (v0.9.6, #89) ────────────────────────
+
+    # RFC 8621 §2 role names plus the ones Fastmail adds. A user-created
+    # top-level folder may not shadow any of these.
+    _RESERVED_ROLE_NAMES = frozenset({
+        "all", "archive", "drafts", "flagged", "important", "inbox",
+        "junk", "sent", "subscribed", "trash",
+    })
+
+    @staticmethod
+    def _normalize_mailbox_name(name: str) -> str:
+        """Trim and collapse internal whitespace runs to one space.
+
+        This is the form a new name is *stored* in. Comparison also
+        casefolds (see ``_mailbox_name_key``).
+        """
+        if not isinstance(name, str):
+            raise ValueError(f"Mailbox name must be a string, got {type(name).__name__}")
+        cleaned = " ".join(name.split())
+        if not cleaned:
+            raise ValueError("Mailbox name must not be empty")
+        if "/" in cleaned:
+            raise ValueError(
+                f"Mailbox name {name!r} contains '/', which is the path separator. "
+                "Pass the leaf name in `name` and the containing folder in `parent`."
+            )
+        return cleaned
+
+    @staticmethod
+    def _mailbox_name_key(name: str) -> str:
+        """Duplicate-comparison key: trimmed, whitespace-collapsed, casefolded."""
+        return " ".join(name.split()).casefold()
+
+    @staticmethod
+    def _mailbox_view(
+        mailboxes: list[dict[str, Any]], mailbox_id: str
+    ) -> dict[str, Any]:
+        mb = next(m for m in mailboxes if m["id"] == mailbox_id)
+        return {
+            "id": mb["id"],
+            "name": mb.get("name", ""),
+            "path": JMAPClient._compute_path(mb["id"], mailboxes),
+            "parent_id": mb.get("parentId") or "",
+            "isSubscribed": bool(mb.get("isSubscribed")),
+        }
+
+    @staticmethod
+    def _check_mailbox_name_free(
+        key: str,
+        display: str,
+        parent_id: str | None,
+        mailboxes: list[dict[str, Any]],
+        exclude_id: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Check ``key`` against the siblings under ``parent_id``.
+
+        Returns the matching non-role sibling (a duplicate), or None if the
+        name is free. Raises ValueError for a role-mailbox collision at top
+        level — those are never duplicates to reuse, always errors.
+        """
+        siblings = [
+            m for m in mailboxes
+            if (m.get("parentId") or None) == (parent_id or None) and m["id"] != exclude_id
+        ]
+        if not parent_id:
+            reserved = set(JMAPClient._RESERVED_ROLE_NAMES)
+            for m in siblings:
+                if m.get("role"):
+                    reserved.add(JMAPClient._mailbox_name_key(m.get("name", "")))
+                    reserved.add(str(m["role"]).casefold())
+            if key in reserved:
+                raise ValueError(
+                    f"Refusing {display!r}: it collides with a system (role) mailbox "
+                    "at top level. Pick a different name or put it under a parent folder."
+                )
+        for m in siblings:
+            if JMAPClient._mailbox_name_key(m.get("name", "")) == key:
+                return m
+        return None
+
+    @staticmethod
+    def _raise_mailbox_set_error(action: str, err: Any) -> None:
+        err_type = err.get("type", "unknown") if isinstance(err, dict) else "unknown"
+        desc = err.get("description") if isinstance(err, dict) else None
+        desc = desc or (err if not isinstance(err, dict) else "no description")
+        msg = f"Mailbox {action} failed ({err_type}): {desc}"
+        if err_type in ("forbidden", "accountReadOnly", "readOnly"):
+            msg += (
+                ". The configured Fastmail API token lacks permission to modify "
+                "mailboxes (Mailbox/set). Use a token with write access to Mail, "
+                "or create/rename the folder in Fastmail by hand."
+            )
+        raise RuntimeError(msg)
+
+    async def _mailbox_set(self, args: dict[str, Any], action: str) -> dict[str, Any]:
+        responses = await self._call([
+            ["Mailbox/set", {"accountId": self.session.account_id, **args}, "0"],
+        ])
+        name, body = responses[0][0], responses[0][1]
+        if name == "error":
+            self._raise_mailbox_set_error(action, body)
+        return body
+
+    async def mailbox_create(
+        self, name: str, parent: str | None = None, subscribe: bool = True
+    ) -> dict[str, Any]:
+        """Create a mailbox, idempotently (#89).
+
+        ``parent`` is an id, name, or path (same resolution as ``email_move``);
+        None means top level. A sibling whose name matches after trimming,
+        whitespace-collapsing and casefolding is returned as-is with
+        ``created: False`` — never renamed. New mailboxes are subscribed
+        unless ``subscribe=False`` (an unsubscribed folder is hidden in
+        Fastmail web and iOS).
+        """
+        clean = self._normalize_mailbox_name(name)
+        mailboxes = await self.get_mailboxes()
+        parent_id = self._resolve_mailbox(parent, mailboxes) if parent else None
+
+        existing = self._check_mailbox_name_free(
+            self._mailbox_name_key(clean), clean, parent_id, mailboxes
+        )
+        if existing is not None:
+            return {**self._mailbox_view(mailboxes, existing["id"]), "created": False}
+
+        create_obj: dict[str, Any] = {"name": clean, "isSubscribed": bool(subscribe)}
+        if parent_id:
+            create_obj["parentId"] = parent_id
+        body = await self._mailbox_set({"create": {"new": create_obj}}, "create")
+        created = body.get("created") or {}
+        if "new" not in created:
+            not_created = body.get("notCreated") or {}
+            self._raise_mailbox_set_error("create", not_created.get("new", not_created))
+        new_id = created["new"]["id"]
+        fresh = {
+            "id": new_id,
+            "name": clean,
+            "parentId": parent_id,
+            "isSubscribed": created["new"].get("isSubscribed", bool(subscribe)),
+        }
+        return {**self._mailbox_view([*mailboxes, fresh], new_id), "created": True}
+
+    async def mailbox_update(
+        self,
+        mailbox: str,
+        name: str | None = None,
+        parent: str | None = None,
+        subscribe: bool | None = None,
+    ) -> dict[str, Any]:
+        """Rename, move, or (un)subscribe an existing mailbox (#89).
+
+        ``parent=None`` leaves the parent unchanged; ``parent=""`` moves the
+        mailbox to top level. Role mailboxes (inbox, sent, ...) are refused.
+        A rename or move that would collide with a different sibling under
+        the destination parent is refused.
+        """
+        if name is None and parent is None and subscribe is None:
+            raise ValueError("mailbox_update needs at least one of name, parent, subscribe")
+        mailboxes = await self.get_mailboxes()
+        target_id = self._resolve_mailbox(mailbox, mailboxes)
+        target = next(m for m in mailboxes if m["id"] == target_id)
+        if target.get("role"):
+            raise ValueError(
+                f"Refusing to modify {target.get('name')!r}: it is a system mailbox "
+                f"(role {target['role']!r})."
+            )
+
+        update: dict[str, Any] = {}
+        new_name = target.get("name", "")
+        new_parent = target.get("parentId") or None
+        if name is not None:
+            new_name = self._normalize_mailbox_name(name)
+            update["name"] = new_name
+        if parent is not None:
+            new_parent = self._resolve_mailbox(parent, mailboxes) if parent else None
+            if new_parent == target_id:
+                raise ValueError("A mailbox cannot be its own parent")
+            by_id = {m["id"]: m for m in mailboxes}
+            cur = new_parent
+            while cur:
+                if cur == target_id:
+                    raise ValueError("Cannot move a mailbox under one of its own subfolders")
+                cur = (by_id.get(cur) or {}).get("parentId")
+            update["parentId"] = new_parent
+        if subscribe is not None:
+            update["isSubscribed"] = bool(subscribe)
+
+        if "name" in update or "parentId" in update:
+            clash = self._check_mailbox_name_free(
+                self._mailbox_name_key(new_name), new_name, new_parent, mailboxes,
+                exclude_id=target_id,
+            )
+            if clash is not None:
+                clash_path = self._compute_path(clash["id"], mailboxes)
+                raise ValueError(
+                    f"Refusing: {new_name!r} already exists under that parent "
+                    f"({clash_path!r}, id {clash['id']})."
+                )
+
+        body = await self._mailbox_set({"update": {target_id: update}}, "update")
+        if target_id not in (body.get("updated") or {}):
+            not_updated = body.get("notUpdated") or {}
+            self._raise_mailbox_set_error("update", not_updated.get(target_id, not_updated))
+        merged = [
+            {**m, **update} if m["id"] == target_id else m for m in mailboxes
+        ]
+        return {
+            **self._mailbox_view(merged, target_id),
+            "updated_fields": list(update),
+        }
+
     async def list_emails(
         self,
         mailbox_id: str | None = None,

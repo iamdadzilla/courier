@@ -59,6 +59,8 @@ TOOL_MIN_TIER: dict[str, str] = {
     "email_move": "file",
     "email_label": "file",
     "email_mark_read": "file",
+    "mailbox_create": "file",
+    "mailbox_update": "file",
     "email_draft": "file",
     "draft_update": "file",
     "draft_discard": "file",

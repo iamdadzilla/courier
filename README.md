@@ -107,6 +107,8 @@ Available tools (full `manage` surface):
 | `email_mark_read` | Mark read (batch) |
 | `email_move` | Move emails to a folder (by ID, name, or path) |
 | `email_label` | Add/remove labels without touching other memberships |
+| `mailbox_create` | Create a folder/label — idempotent, subscribed by default, parent by ID/name/path; no delete tool |
+| `mailbox_update` | Rename, move, or (un)subscribe a folder; system mailboxes refused |
 | `list_identities` | Sending identities (aliases) available to `from` |
 
 ### Contacts
