@@ -5,6 +5,64 @@ All notable changes to Courier are documented here. Format loosely based on
 
 ## [Unreleased]
 
+**Meridian phase 1: topic registry + timeline index.** A topic × time
+index over email, calendar and meetings, kept in `courier.db`. Courier
+holds no LLM key: the connected agent decides which topics an item belongs
+to and how salient it is, and Courier stores, validates and serves the
+result. Design: `docs/design/topical-timeline-brief.md`. Phase 1 has no
+ingest loop, embeddings, UI or CLI commands.
+
+### Added
+- **`topic_list(include_inactive=false)`**: the registry. Each topic has
+  its permanent id, name, `Parent/Child` path, aliases, status,
+  description, `wiki_path`, event count and first/last `occurred_at` (in
+  local time). Tier: `read`.
+- **`topic_create(name, parent?, aliases?, description?, wiki_path?, topic_id?)`**:
+  idempotent in the `mailbox_create` style. A sibling with the same name
+  after normalization is returned unchanged with `created: false`. The
+  `topic_id` is a slug derived from the name. If that slug is already
+  taken, the call fails and asks for an explicit `topic_id`; it never adds
+  a suffix. Tier: `file`.
+- **`topic_update(topic, name?, parent?, add_aliases?, remove_aliases?, description?, wiki_path?, status?)`**:
+  `parent: ""` moves a topic to the root, matching `mailbox_update`.
+  Status can be set to `active` or `archived`. A move that would create a
+  cycle is refused, and so is a name that clashes with a sibling. Tier:
+  `file`.
+- **`topic_merge(source, into)`**: one transaction. Events move to the
+  target. When both topics tagged the same event, the row with the higher
+  salience is kept, and an empty summary is filled from the other row.
+  The source's name and aliases become aliases of the target, and its
+  children are reparented to the target. The source then resolves to the
+  target. Refuses a merge into the topic itself or into one of its
+  descendants, and refuses when a child of each topic has the same name.
+  Tier: `file`.
+- **`topic_tag(items)`**: tags items in a batch. Re-tagging an item
+  replaces everything stored for it, so re-running ingest gives the same
+  result. `tags: []` records an item as seen with nothing to tag. For
+  email, Courier fetches the date, subject, thread and from/to/cc itself,
+  in one `Email/get` per batch. Each item succeeds or fails as a unit and
+  every failure is reported with its reason. Naive datetimes are read in
+  the account timezone. Tier: `file`.
+- **`topic_timeline(topic?, start?, end?, min_salience?, event_types?, participant?, include_descendants=true, limit=200)`**:
+  events oldest first, in local time, with `total` and `truncated`.
+  Archived topics are excluded unless asked for by name. Tier: `read`.
+- Topic references resolve by id, name, alias or root path, and follow
+  merge chains. They never create a topic and never guess: an ambiguous
+  reference lists the candidate paths, and a reference with no match
+  names the closest topics.
+- New tables `topics`, `topic_aliases`, `timeline_items`,
+  `timeline_events` and `timeline_participants`. Each one has
+  `account_id` in its primary key.
+- `JMAPClient.get_emails(ids)`: fetches headers for many emails in one
+  `Email/get` and reports the ids it could not find.
+
+### Changed
+- Name normalization (trim, collapse whitespace, casefold) and the rule
+  for converting user-supplied datetimes to UTC now live in
+  `courier/normalize.py`. Mailbox names and topic names share that one
+  normalizer, and `CalDAVClient._to_utc_input` calls the shared rule.
+  Behavior is unchanged.
+
 ## [0.9.6] — 2026-11-03
 
 **Create and organize mailboxes** (closes #89, folds in #80). A new tag

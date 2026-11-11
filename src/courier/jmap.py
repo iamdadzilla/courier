@@ -18,6 +18,7 @@ from typing import Any
 import httpx
 
 from .config import AccountConfig
+from .normalize import collapse_whitespace, name_key
 
 # ── v0.5.2: HTML email body support ─────────────────────────────────
 
@@ -933,7 +934,7 @@ class JMAPClient:
         """
         if not isinstance(name, str):
             raise ValueError(f"Mailbox name must be a string, got {type(name).__name__}")
-        cleaned = " ".join(name.split())
+        cleaned = collapse_whitespace(name)
         if not cleaned:
             raise ValueError("Mailbox name must not be empty")
         if "/" in cleaned:
@@ -945,8 +946,11 @@ class JMAPClient:
 
     @staticmethod
     def _mailbox_name_key(name: str) -> str:
-        """Duplicate-comparison key: trimmed, whitespace-collapsed, casefolded."""
-        return " ".join(name.split()).casefold()
+        """Duplicate-comparison key: trimmed, whitespace-collapsed, casefolded.
+
+        Shared with topic names (``topics.py``) via ``normalize.name_key``.
+        """
+        return name_key(name)
 
     @staticmethod
     def _mailbox_view(
@@ -1699,6 +1703,44 @@ class JMAPClient:
         if not emails:
             raise ValueError(f"Email {email_id} not found")
         return self._parse_email(emails[0])
+
+    # Header-only property set for get_emails: enough for indexing
+    # (date, subject, thread, participants) without body payloads.
+    HEADER_PROPERTIES = [
+        "id", "threadId", "mailboxIds", "from", "to", "cc", "subject", "receivedAt",
+    ]
+
+    async def get_emails(self, email_ids: list[str]) -> tuple[list[Email], list[str]]:
+        """Fetch several emails' headers in ONE Email/get (Meridian topic_tag).
+
+        Returns ``(emails, not_found_ids)``. Bodies are not fetched —
+        ``body_text`` is empty on the returned objects. A method-level
+        JMAP error raises; per-id absence is reported, not raised, so the
+        caller can fail exactly the items that named a missing id.
+        """
+        if not email_ids:
+            return [], []
+        responses = await self._call([
+            [
+                "Email/get",
+                {
+                    "accountId": self.session.account_id,
+                    "ids": list(email_ids),
+                    "properties": self.HEADER_PROPERTIES,
+                },
+                "0",
+            ],
+        ])
+        name, body = responses[0][0], responses[0][1]
+        if name == "error":
+            raise RuntimeError(
+                f"Email/get failed ({body.get('type', 'unknown')}): "
+                f"{body.get('description', body)}"
+            )
+        emails = [self._parse_email(e) for e in body.get("list", [])]
+        found = {e.id for e in emails}
+        not_found = [i for i in email_ids if i not in found]
+        return emails, not_found
 
     async def get_thread(self, thread_id: str) -> list[Email]:
         """Get all emails in a thread, ordered chronologically."""

@@ -42,7 +42,7 @@ courier-mcp
 
 ## Architecture
 
-The codebase is a flat package under `src/courier/`. The dependency graph runs one direction: `cli.py` / `server.py` / `client.py` → `triage.py` → `triage_rules.py` → `jmap.py`, with `cal.py`, `state.py`, and `config.py` as leaves. `roadmap.py` is a standalone leaf consumed only by the launchd renderer (no runtime dependency on it). There is no circular coupling.
+The codebase is a flat package under `src/courier/`. The dependency graph runs one direction: `cli.py` / `server.py` / `client.py` → `triage.py` → `triage_rules.py` → `jmap.py`, with `cal.py`, `state.py`, `topics.py`, and `config.py` as leaves. `normalize.py` holds pure shared helpers (name-comparison key, user-datetime → UTC) imported by `jmap.py`, `cal.py` and `topics.py`; it imports nothing from Courier. `roadmap.py` is a standalone leaf consumed only by the launchd renderer (no runtime dependency on it). There is no circular coupling.
 
 ### Layers
 
@@ -54,24 +54,33 @@ The codebase is a flat package under `src/courier/`. The dependency graph runs o
 2. **Persistence** (`state.py`)
    - `StateStore` is a thin SQLite wrapper. Four tables: `watermarks`, `triage`, `contact_signals`, `session_state`. Every table has `account_id` as part of the primary key — **the schema is multi-account from day one**, even though today only one Fastmail account is configured. Preserve this pattern when adding columns or tables.
    - `contact_signals` tracks per-address send/receive counts and is what `requires_known_contact` / `requires_unknown_contact` triage guards read.
+   - `StateStore.connection` is the public way for another module to keep its own tables in `courier.db` on the same connection. Sharers set `row_factory` per cursor, never on the connection.
 
-3. **Triage** (`triage.py`, `triage_rules.py`, `default_rules.yaml`)
+3. **Topic index — Meridian phase 1** (`topics.py`)
+   - `TopicIndex` shares `StateStore`'s connection and owns five tables, all with `account_id` first in the primary key: `topics` (permanent `topic_id` slug, `name`, `parent_id`, `status` active|merged|archived, `merged_into`, `description`, `wiki_path`), `topic_aliases` (account-unique normalized aliases), `timeline_items` (one row per indexed item; a row with zero events means "seen, nothing worth tagging"), `timeline_events` (topic × time rows with `salience` 0.0–1.0 and `event_type`), `timeline_participants` (lowercased address + role + name per item). Server tools: `topic_list`, `topic_create`, `topic_update`, `topic_merge`, `topic_tag`, `topic_timeline`.
+   - Topic rows are keyed by the **configured** account id (`AccountConfig.account_id`, via `server._topic_account()`), not the JMAP session id that watermarks/triage use — topics span email, calendar and meetings, and `topic_list`/`topic_timeline` work without a network round-trip.
+   - **Resolution never creates and never guesses.** `TopicIndex.resolve()` takes an exact id → a root-anchored `Parent/Child` path → a name or alias; follows `merged_into` chains; raises on ambiguity (listing paths) and on no match (naming difflib's closest). Don't add an "auto-create on tag" path.
+   - **Re-tagging replaces.** `tag_item` validates everything first, then deletes and rewrites the item row, events and participants for `(source, item_id)` in one transaction. Ingest must stay idempotent.
+   - `topic_id` never changes. A derived slug that collides is an error asking for an explicit id — never auto-suffixed. Topic names use the same normalizer as mailbox names (`normalize.name_key`); caller datetimes go through `normalize.to_utc_input` with the account timezone; output datetimes are local, like the calendar tools.
+   - Courier holds no LLM key: the agent judges topic membership and salience; Courier stores, validates and serves. `summary`/`title` are mail-derived text returned as plain data (no wrapping — same as every other read tool; see `docs/THREAT_MODEL.md`).
+
+4. **Triage** (`triage.py`, `triage_rules.py`, `default_rules.yaml`)
    - `triage.py` is a **backward-compatible facade**: it re-exports `URGENT`/`NEEDS_REPLY`/`ACTIONABLE`/`FYI`/`BULK` constants and wraps `triage_rules.classify_email` / `classify_batch` with a lazy default ruleset. Don't regress this — existing callers (including tests) depend on the old signature.
    - `triage_rules.py` loads YAML rules from `src/courier/default_rules.yaml` (shipped) and merges `~/.config/courier/triage-rules.yaml` (user). Rules are evaluated top-to-bottom; first match wins; no match → `fyi`.
    - User-override merge semantics (important): `sender_overrides` are **additive**, but if the user defines `rules`, those **replace** the defaults entirely. This is documented at the top of `default_rules.yaml`.
    - The default ruleset is lazy-loaded once per process and **never invalidated** — rule file changes require a restart.
 
-4. **Config** (`config.py`)
+5. **Config** (`config.py`)
    - JSON config at `~/.config/courier/config.json`. `AccountConfig` holds **two** credentials per account: a JMAP API token (`api_token`) for email and a CalDAV app password (`app_password`) for calendar — Fastmail issues these separately.
    - `trust_level` (v0.9 / #66) is a single top-level value: `read` / `file` / `correspond` / `manage`. Missing field → `manage`. New `courier setup` → `file`. The choke point is `courier.trust`; no MCP tool mutates it.
    - `db_path` defaults to `~/.config/courier/courier.db`.
 
-5. **Surfaces** (`cli.py`, `server.py`, `client.py`)
-   - `server.py` defines the MCP tool surface (see README for the current ~37-tool table) and uses module-level singletons (`_config`, `_jmap`, `_caldav`, `_state`) lazily initialized on first use. The MCP tool names are the public API — renaming them is a breaking change for anyone who has added Courier to their Claude/agent config.
+6. **Surfaces** (`cli.py`, `server.py`, `client.py`)
+   - `server.py` defines the MCP tool surface (see README for the current tool tables) and uses module-level singletons (`_config`, `_jmap`, `_caldav`, `_state`, `_topics`) lazily initialized on first use. The MCP tool names are the public API — renaming them is a breaking change for anyone who has added Courier to their Claude/agent config.
    - `server._ensure_list()` exists because some MCP runtimes (e.g. Cowork) serialize arrays as JSON strings. Keep the coercion when adding new batch tools.
    - `client.py` runs one private `asyncio` event loop per `Client` instance, reusing the underlying httpx session across calls. Lazy connect (no network at construction); `status()` is the one method that deliberately attempts the connect and swallows failures into a `False` flag. Reads/writes the same `courier.db` watermark rows the MCP server uses — library and MCP runs don't double-fetch.
 
-6. **Roadmap renderer** (`roadmap.py`, `docs/`)
+7. **Roadmap renderer** (`roadmap.py`, `docs/`)
    - Pure functions, no network. Parses `CHANGELOG.md` (shipped tools per version), `docs/roadmap-planned.yaml` (editorial planned rows), and `src/courier/server.py`'s `TOOLS` list (drift check) and emits `docs/ROADMAP.md`.
    - CI (`.github/workflows/roadmap.yml`) regenerates on push to main. Maintainer-only macOS copy examples live under `examples/macos/`. `docs/ROADMAP.md` is **regenerated output, not source** — its top-of-file banner warns against hand-editing. Planned rows go in `docs/roadmap-planned.yaml`; shipped rows come from `CHANGELOG.md`.
 

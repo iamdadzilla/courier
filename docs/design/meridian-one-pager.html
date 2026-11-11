@@ -1,0 +1,549 @@
+<meta charset="utf-8">
+<title>Meridian — a map of everything that happens to you</title>
+<style>
+  /* ---------------------------------------------------------------------
+     Tokens — same palette as the Meridian mockup (dataviz reference
+     instance). Light on :root; dark under the media query; explicit
+     data-theme overrides win in both directions.
+  --------------------------------------------------------------------- */
+  :root {
+    --page:      #f9f9f7;
+    --panel:     #fcfcfb;
+    --ink:       #0b0b0b;
+    --ink-2:     #52514e;
+    --muted:     #898781;
+    --hair:      rgba(11,11,11,0.10);
+    --grid:      #e1e0d9;
+    --accent:    #2a78d6;  /* slot 1 blue */
+    --aqua:      #1baf7a;  /* slot 2 */
+    --yellow:    #eda100;  /* slot 3 */
+    --now:       #e34948;
+    --span-a:    0.14;
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --page:   #0d0d0d;
+      --panel:  #1a1a19;
+      --ink:    #ffffff;
+      --ink-2:  #c3c2b7;
+      --muted:  #898781;
+      --hair:   rgba(255,255,255,0.12);
+      --grid:   #2c2c2a;
+      --accent: #3987e5;
+      --aqua:   #199e70;
+      --yellow: #c98500;
+      --now:    #e66767;
+      --span-a: 0.22;
+    }
+  }
+  :root[data-theme="dark"] {
+    --page: #0d0d0d; --panel: #1a1a19; --ink: #ffffff; --ink-2: #c3c2b7;
+    --muted: #898781; --hair: rgba(255,255,255,0.12); --grid: #2c2c2a;
+    --accent: #3987e5; --aqua: #199e70; --yellow: #c98500; --now: #e66767;
+    --span-a: 0.22;
+  }
+  :root[data-theme="light"] {
+    --page: #f9f9f7; --panel: #fcfcfb; --ink: #0b0b0b; --ink-2: #52514e;
+    --muted: #898781; --hair: rgba(11,11,11,0.10); --grid: #e1e0d9;
+    --accent: #2a78d6; --aqua: #1baf7a; --yellow: #eda100; --now: #e34948;
+    --span-a: 0.14;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: var(--page);
+    overflow-x: hidden;
+  }
+  body {
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    color: var(--ink);
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .page {
+    max-width: 840px;
+    margin: 0 auto;
+    padding: 76px 32px 56px;
+  }
+
+  .eyebrow {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--accent);
+    margin: 0 0 14px;
+  }
+  section { margin-top: 78px; }
+  h2 {
+    font-size: clamp(21px, 3vw, 26px);
+    font-weight: 700;
+    letter-spacing: -0.015em;
+    line-height: 1.25;
+    margin: 0 0 16px;
+    text-wrap: balance;
+  }
+  p {
+    font-size: 15.5px;
+    color: var(--ink-2);
+    max-width: 64ch;
+    margin: 0 0 14px;
+  }
+  p strong { color: var(--ink); font-weight: 640; }
+  p:last-child { margin-bottom: 0; }
+
+  /* ---------------------------- hero ---------------------------- */
+  .hero { margin-top: 0; }
+  .hero .tag {
+    font-size: 11px;
+    font-weight: 650;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin: 0 0 22px;
+  }
+  .hero h1 {
+    font-size: clamp(46px, 8vw, 68px);
+    font-weight: 760;
+    letter-spacing: -0.035em;
+    line-height: 0.98;
+    margin: 0 0 24px;
+  }
+  .hero .lede {
+    font-size: clamp(19px, 2.8vw, 23px);
+    font-weight: 480;
+    line-height: 1.42;
+    color: var(--ink);
+    max-width: 30em;
+    margin: 0 0 12px;
+    text-wrap: balance;
+  }
+  .hero .sub {
+    font-size: 15px;
+    color: var(--muted);
+    margin: 0 0 34px;
+  }
+  /* the playhead motif: a hairline with a red "Now" tick */
+  .meridian-rule {
+    position: relative;
+    height: 22px;
+    border-top: 1px solid var(--hair);
+    margin-top: 6px;
+  }
+  .meridian-rule .tick {
+    position: absolute;
+    left: 65%;
+    top: -8px;
+    width: 2px;
+    height: 16px;
+    background: var(--now);
+  }
+  .meridian-rule .tick-label {
+    position: absolute;
+    left: 65%;
+    top: 8px;
+    transform: translateX(-50%);
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--now);
+  }
+
+  /* ---------------------------- figures ---------------------------- */
+  figure {
+    margin: 26px 0;
+    padding: 0;
+  }
+  figure svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    max-width: 100%;
+  }
+  figure svg text {
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  figcaption {
+    font-size: 12px;
+    color: var(--muted);
+    margin-top: 10px;
+    max-width: 64ch;
+  }
+  /* the ecosystem diagram earns more width than the text column */
+  figure.breakout {
+    width: min(1040px, calc(100vw - 48px));
+    position: relative;
+    left: 50%;
+    transform: translateX(-50%);
+  }
+
+  /* ---------------------------- pull quote ---------------------------- */
+  .pull {
+    margin: 34px auto 0;
+    padding: 22px 8px;
+    border-top: 1px solid var(--hair);
+    border-bottom: 1px solid var(--hair);
+    text-align: center;
+    font-size: clamp(17px, 2.6vw, 21px);
+    font-weight: 660;
+    letter-spacing: -0.01em;
+    line-height: 1.5;
+    color: var(--ink);
+    max-width: none;
+    text-wrap: balance;
+  }
+  .pull .sep { color: var(--accent); font-weight: 500; padding: 0 6px; }
+
+  /* ---------------------------- lineage ---------------------------- */
+  .lineage-strip {
+    display: grid;
+    grid-template-columns: 1fr 20px 1fr 20px 1fr 20px 1fr;
+    align-items: stretch;
+    gap: 10px;
+    margin-top: 24px;
+  }
+  .lin-node {
+    background: var(--panel);
+    border: 1px solid var(--hair);
+    border-radius: 10px;
+    padding: 14px 15px 13px;
+  }
+  .lin-node.is-last { border-color: var(--accent); }
+  .lin-name { font-size: 14.5px; font-weight: 700; letter-spacing: -0.01em; }
+  .lin-meta {
+    font-size: 10.5px;
+    font-weight: 650;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin: 3px 0 8px;
+  }
+  .lin-gist { font-size: 12px; line-height: 1.5; color: var(--ink-2); }
+  .lin-arrow {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--muted);
+    font-size: 15px;
+  }
+  .lineage-cap {
+    font-size: 12.5px;
+    color: var(--muted);
+    margin-top: 14px;
+  }
+  @media (max-width: 720px) {
+    .lineage-strip { grid-template-columns: 1fr 1fr; }
+    .lin-arrow { display: none; }
+  }
+
+  /* ---------------------------- footer ---------------------------- */
+  .foot {
+    margin-top: 84px;
+    padding-top: 18px;
+    border-top: 1px solid var(--hair);
+    font-size: 12px;
+    color: var(--muted);
+  }
+
+  /* ---------------------------- print ---------------------------- */
+  @media print {
+    :root, :root[data-theme="dark"], :root[data-theme="light"] {
+      --page: #ffffff; --panel: #ffffff; --ink: #000000; --ink-2: #333230;
+      --muted: #6b6a66; --hair: rgba(0,0,0,0.18); --grid: #dddcd6;
+      --accent: #1c5cab; --aqua: #0e7a54; --yellow: #a06a00; --now: #c03030;
+      --span-a: 0.16;
+    }
+    html, body { background: #ffffff; }
+    .page { max-width: 100%; padding: 0.1in 0.15in; }
+    section { margin-top: 26px; }
+    .hero h1 { font-size: 34pt; margin-bottom: 12px; }
+    .hero .lede { font-size: 14pt; }
+    p { font-size: 10.5pt; }
+    h2 { font-size: 14pt; margin-bottom: 8px; }
+    figure { margin: 12px 0; break-inside: avoid; }
+    figure.breakout { width: 100%; left: auto; transform: none; }
+    .lineage-strip, .pull, .lin-node { break-inside: avoid; }
+    .ecosystem { break-before: page; }
+    .foot { margin-top: 30px; }
+  }
+</style>
+
+<div class="page">
+
+  <!-- ============================ HERO ============================ -->
+  <header class="hero">
+    <p class="tag">Meridian · a working title</p>
+    <h1>Meridian</h1>
+    <p class="lede">A zoomable map of everything that happens to you — email, meetings, calendar — organized by topic × time, extending into the future.</p>
+    <p class="sub">Personal software, built on its owner's own stack.</p>
+    <div class="meridian-rule" aria-hidden="true">
+      <span class="tick"></span>
+      <span class="tick-label">Now</span>
+    </div>
+  </header>
+
+  <!-- ============================ PROBLEM ============================ -->
+  <section>
+    <p class="eyebrow">The problem</p>
+    <h2>The inbox is the wrong index.</h2>
+    <p>Email threading is reply-chain bookkeeping, not a topic model: a single topic — a vendor contract, a hire — cuts across a dozen threads, and a long thread subdivides into several topics. Search is lexical, but memory is episodic — you remember <strong>around the board meeting, before the trip</strong>, not the subject line. So people file, tag, and folder: manual labor to pre-compute a retrieval structure that software should be deriving.</p>
+  </section>
+
+  <!-- ============================ THE IDEA ============================ -->
+  <section>
+    <p class="eyebrow">The idea</p>
+    <h2>One canvas, two zooms.</h2>
+
+    <figure>
+      <svg viewBox="0 0 680 250" role="img" aria-label="Stylized matrix of topic lanes by time, with a Now playhead and one lane split into sub-lanes">
+        <!-- row dividers -->
+        <line x1="0" y1="18" x2="672" y2="18" stroke="var(--hair)" stroke-width="1"/>
+        <line x1="0" y1="56" x2="672" y2="56" stroke="var(--hair)" stroke-width="1"/>
+        <line x1="0" y1="94" x2="672" y2="94" stroke="var(--hair)" stroke-width="1"/>
+        <line x1="0" y1="132" x2="672" y2="132" stroke="var(--hair)" stroke-width="1"/>
+        <line x1="0" y1="170" x2="672" y2="170" stroke="var(--hair)" stroke-width="1"/>
+        <line x1="0" y1="208" x2="672" y2="208" stroke="var(--hair)" stroke-width="1"/>
+        <!-- quarter gridlines -->
+        <g stroke="var(--grid)" stroke-width="1" opacity="0.8">
+          <line x1="120" y1="18" x2="120" y2="208"/>
+          <line x1="258" y1="18" x2="258" y2="208"/>
+          <line x1="396" y1="18" x2="396" y2="208"/>
+          <line x1="534" y1="18" x2="534" y2="208"/>
+          <line x1="672" y1="18" x2="672" y2="208"/>
+        </g>
+        <!-- axis labels -->
+        <g fill="var(--muted)" font-size="10" font-weight="600" text-anchor="middle">
+          <text x="120" y="224">Oct</text>
+          <text x="258" y="224">Jan</text>
+          <text x="396" y="224">Apr</text>
+          <text x="534" y="224">Jul</text>
+          <text x="672" y="224">Oct</text>
+        </g>
+        <!-- lane labels -->
+        <g fill="var(--ink-2)" font-size="11.5" font-weight="600">
+          <text x="10" y="41">Northwind</text>
+          <text x="30" y="79" font-weight="500" font-size="11">Contract</text>
+          <text x="30" y="117" font-weight="500" font-size="11">Rollout</text>
+          <text x="10" y="155">Courier</text>
+          <text x="10" y="193">Family</text>
+        </g>
+        <!-- split connector: parent to sub-lanes -->
+        <path d="M16,48 V113 M16,75 h8 M16,113 h8" stroke="var(--muted)" stroke-width="1" fill="none"/>
+        <!-- spans -->
+        <rect x="170" y="61" width="140" height="28" rx="4" fill="var(--accent)" fill-opacity="var(--span-a)"/>
+        <rect x="350" y="99"  width="130" height="28" rx="4" fill="var(--accent)" fill-opacity="var(--span-a)"/>
+        <rect x="300" y="175" width="70"  height="28" rx="4" fill="var(--yellow)" fill-opacity="var(--span-a)"/>
+        <!-- Northwind: topic initiation -->
+        <polygon transform="translate(140,37)" points="0,-6 6,0 0,6 -6,0" fill="var(--accent)"/>
+        <!-- Contract: emails, meetings, decision star -->
+        <g fill="var(--accent)">
+          <circle cx="182" cy="83" r="2.5"/><circle cx="196" cy="82" r="2.5"/>
+          <circle cx="212" cy="84" r="2.5"/><circle cx="228" cy="82" r="2.5"/>
+          <circle cx="244" cy="83" r="2.5"/><circle cx="272" cy="84" r="2.5"/>
+          <circle cx="290" cy="82" r="2.5"/>
+          <polygon transform="translate(205,73)" points="0,-5.5 5.5,4.5 -5.5,4.5"/>
+          <polygon transform="translate(258,73)" points="0,-5.5 5.5,4.5 -5.5,4.5"/>
+          <polygon transform="translate(312,75)" points="0,-7 1.76,-2.43 6.66,-2.16 2.85,0.93 4.11,5.66 0,3 -4.11,5.66 -2.85,0.93 -6.66,-2.16 -1.76,-2.43"/>
+        </g>
+        <!-- Rollout: meetings past + future (hollow dashed), future milestone -->
+        <g fill="var(--accent)">
+          <polygon transform="translate(368,111)" points="0,-5.5 5.5,4.5 -5.5,4.5"/>
+          <polygon transform="translate(404,111)" points="0,-5.5 5.5,4.5 -5.5,4.5"/>
+          <polygon transform="translate(440,111)" points="0,-5.5 5.5,4.5 -5.5,4.5"/>
+          <polygon transform="translate(474,111)" points="0,-5.5 5.5,4.5 -5.5,4.5"/>
+        </g>
+        <g fill="none" stroke="var(--accent)" stroke-width="1.4" stroke-dasharray="2,1.6">
+          <polygon transform="translate(572,111)" points="0,-5.5 5.5,4.5 -5.5,4.5"/>
+          <polygon transform="translate(606,111)" points="0,-5.5 5.5,4.5 -5.5,4.5"/>
+          <polygon transform="translate(644,111)" points="0,-7 6.66,-2.16 4.11,5.66 -4.11,5.66 -6.66,-2.16"/>
+        </g>
+        <!-- Courier: release milestones -->
+        <g fill="var(--aqua)">
+          <polygon transform="translate(200,151)" points="0,-6.5 6.2,-2 3.8,5.3 -3.8,5.3 -6.2,-2"/>
+          <polygon transform="translate(315,151)" points="0,-6.5 6.2,-2 3.8,5.3 -3.8,5.3 -6.2,-2"/>
+          <polygon transform="translate(430,151)" points="0,-6.5 6.2,-2 3.8,5.3 -3.8,5.3 -6.2,-2"/>
+        </g>
+        <polygon transform="translate(600,151)" points="0,-6.5 6.2,-2 3.8,5.3 -3.8,5.3 -6.2,-2"
+                 fill="none" stroke="var(--aqua)" stroke-width="1.4" stroke-dasharray="2,1.6"/>
+        <!-- Family: trip span dots + future flight -->
+        <g fill="var(--yellow)">
+          <polygon transform="translate(310,187)" points="0,-6.5 6.2,-2 3.8,5.3 -3.8,5.3 -6.2,-2"/>
+          <circle cx="330" cy="195" r="2.5"/><circle cx="344" cy="194" r="2.5"/>
+          <circle cx="358" cy="195" r="2.5"/>
+        </g>
+        <polygon transform="translate(626,187)" points="0,-6.5 6.2,-2 3.8,5.3 -3.8,5.3 -6.2,-2"
+                 fill="none" stroke="var(--yellow)" stroke-width="1.4" stroke-dasharray="2,1.6"/>
+        <!-- Now playhead -->
+        <line x1="540" y1="12" x2="540" y2="214" stroke="var(--now)" stroke-width="2"/>
+        <rect x="522" y="1" width="36" height="14" rx="3" fill="var(--now)"/>
+        <text x="540" y="11.5" fill="#ffffff" font-size="9" font-weight="700" text-anchor="middle">Now</text>
+      </svg>
+      <figcaption>The matrix: topic lanes × time. Left of Now is the record; right of it, the plan. One lane is shown split into its sub-lanes.</figcaption>
+    </figure>
+
+    <p>One canvas. Topic lanes run vertical, time runs horizontal, and every email, meeting, and milestone is a point at <strong>(topic, time)</strong>. A Now line divides the record from the plan — the future half is populated by the calendar and by commitments detected in mail ("I'll send the draft by Friday").</p>
+    <p>It zooms in <strong>both axes</strong>. Time zoom changes what <em>kind</em> of event you see: at year zoom, only decisions and milestones; at week zoom, individual emails. Topic zoom merges and splits the lanes themselves: Everything ↔ Work / Personal ↔ topics ↔ sub-topics.</p>
+    <p>And fully zoomed out on a topic, you don't get sparser dots — you get its <strong>wiki page</strong>: prose synthesis of where things stand, every claim cited back to the mail or meeting it came from. Zoom level is distillation level.</p>
+  </section>
+
+  <!-- ============================ SEARCH & LAYERS ============================ -->
+  <section>
+    <p class="eyebrow">Search &amp; layers</p>
+    <h2>Search is a camera.</h2>
+    <p>A query doesn't return a results page. It paints relevance as <strong>heat on the map</strong> and flies the camera to the tightest window that holds the probability mass — zoom level <em>is</em> confidence, so an ambiguous query gets a deliberately wider frame. When the wiki already knows the answer, you get the answer plus the receipt.</p>
+    <p>And every filing scheme anyone ever maintained — by sender, by project, by "waiting on reply" — becomes a toggleable <strong>layer</strong> over the same map. <strong>Position is derived, never assigned. Filing dies.</strong></p>
+  </section>
+
+  <!-- ============================ ECOSYSTEM ============================ -->
+  <section class="ecosystem">
+    <p class="eyebrow">The ecosystem</p>
+    <h2>Four pieces, one discipline.</h2>
+
+    <figure class="breakout">
+      <svg viewBox="0 0 1000 330" role="img" aria-label="Architecture: raw sources feed Courier, an agent maintains the wiki, views are compiled from both">
+        <!-- agent pill bridging Courier and Wiki -->
+        <rect x="343" y="4" width="314" height="38" rx="19" fill="var(--panel)" stroke="var(--hair)"/>
+        <text x="500" y="20" text-anchor="middle" fill="var(--ink)" font-size="12" font-weight="700">the agent — Claude, via MCP</text>
+        <text x="500" y="34" text-anchor="middle" fill="var(--muted)" font-size="9.5">the judgment layer · Courier holds no LLM key</text>
+        <path d="M420,42 C408,54 390,62 380,72" stroke="var(--muted)" stroke-width="1.2" fill="none"/>
+        <polygon points="380,72 388,68 384,63" fill="var(--muted)"/>
+        <path d="M580,42 C592,54 610,62 620,72" stroke="var(--muted)" stroke-width="1.2" fill="none"/>
+        <polygon points="620,72 612,68 616,63" fill="var(--muted)"/>
+
+        <!-- stage boxes -->
+        <g>
+          <rect x="6"   y="78" width="220" height="222" rx="10" fill="var(--panel)" stroke="var(--hair)"/>
+          <rect x="262" y="78" width="220" height="222" rx="10" fill="var(--panel)" stroke="var(--hair)"/>
+          <rect x="518" y="78" width="220" height="222" rx="10" fill="var(--panel)" stroke="var(--hair)"/>
+          <rect x="774" y="78" width="220" height="222" rx="10" fill="var(--panel)" stroke="var(--hair)"/>
+          <rect x="16"  y="78" width="200" height="3" fill="var(--accent)"/>
+          <rect x="272" y="78" width="200" height="3" fill="var(--accent)"/>
+          <rect x="528" y="78" width="200" height="3" fill="var(--accent)"/>
+          <rect x="784" y="78" width="200" height="3" fill="var(--accent)"/>
+        </g>
+
+        <!-- flow arrows -->
+        <g stroke="var(--muted)" stroke-width="1.4">
+          <line x1="228" y1="189" x2="254" y2="189"/>
+          <line x1="484" y1="189" x2="510" y2="189"/>
+          <line x1="740" y1="189" x2="766" y2="189"/>
+        </g>
+        <g fill="var(--muted)">
+          <polygon points="260,189 251,185 251,193"/>
+          <polygon points="516,189 507,185 507,193"/>
+          <polygon points="772,189 763,185 763,193"/>
+        </g>
+        <g fill="var(--muted)" font-size="9" font-weight="600" text-anchor="middle">
+          <text x="244" y="177">reads,</text>
+          <text x="244" y="207">in place</text>
+          <text x="500" y="177">ingest,</text>
+          <text x="500" y="207">cited</text>
+          <text x="756" y="177">compile</text>
+        </g>
+
+        <!-- RAW SOURCES -->
+        <text x="22" y="107" fill="var(--ink)" font-size="14.5" font-weight="700">Raw sources</text>
+        <text x="22" y="122" fill="var(--muted)" font-size="10">immutable · they stay in place</text>
+        <line x1="22" y1="132" x2="210" y2="132" stroke="var(--hair)"/>
+        <g fill="var(--ink-2)" font-size="11">
+          <text x="22" y="152">Fastmail mail + calendar,</text>
+          <text x="22" y="169">spoken to via JMAP / CalDAV</text>
+          <text x="22" y="192">Granola &amp; Zoom transcripts</text>
+          <text x="22" y="228">every wiki citation resolves</text>
+          <text x="22" y="245">back here, on demand</text>
+        </g>
+
+        <!-- COURIER -->
+        <text x="278" y="107" fill="var(--ink)" font-size="14.5" font-weight="700">Courier</text>
+        <text x="278" y="122" fill="var(--muted)" font-size="10">peer client · open-source MCP server</text>
+        <line x1="278" y1="132" x2="466" y2="132" stroke="var(--hair)"/>
+        <g fill="var(--ink-2)" font-size="11">
+          <text x="278" y="152">speaks the protocols directly</text>
+          <text x="278" y="172">triage rules = curation gate:</text>
+          <text x="278" y="187">what deserves deep ingest</text>
+          <text x="278" y="207">15-minute sweep feeds new items</text>
+          <text x="278" y="227">event index, append-only SQLite:</text>
+          <text x="278" y="242">item · topic · time · salience ·</text>
+          <text x="278" y="257">type · participants</text>
+        </g>
+        <text x="278" y="283" fill="var(--accent)" font-size="10.5" font-weight="650">= the map, in sparse form</text>
+
+        <!-- THE WIKI -->
+        <text x="534" y="107" fill="var(--ink)" font-size="14.5" font-weight="700">The wiki</text>
+        <text x="534" y="122" fill="var(--muted)" font-size="10">LLM-maintained · Obsidian vault · git-versioned</text>
+        <line x1="534" y1="132" x2="722" y2="132" stroke="var(--hair)"/>
+        <g fill="var(--ink-2)" font-size="11">
+          <text x="534" y="152">one page per topic = one stable</text>
+          <text x="534" y="167">identity — the topic registry</text>
+          <text x="534" y="190">synthesis written with</text>
+          <text x="534" y="205">mandatory citations</text>
+          <text x="534" y="228">scheduled lint pass hunts</text>
+          <text x="534" y="243">contradictions, merge candidates</text>
+        </g>
+        <text x="534" y="269" fill="var(--accent)" font-size="10.5" font-weight="650">human-editable — correcting a</text>
+        <text x="534" y="284" fill="var(--accent)" font-size="10.5" font-weight="650">page keeps the registry honest</text>
+
+        <!-- VIEWS -->
+        <text x="790" y="107" fill="var(--ink)" font-size="14.5" font-weight="700">Views</text>
+        <text x="790" y="122" fill="var(--muted)" font-size="10">compiled · disposable · rebuildable</text>
+        <line x1="790" y1="132" x2="978" y2="132" stroke="var(--hair)"/>
+        <g fill="var(--ink-2)" font-size="11">
+          <text x="790" y="152">the zoomable map UI — web app,</text>
+          <text x="790" y="167">React chrome over an</text>
+          <text x="790" y="182">imperative canvas; Tauri planned</text>
+          <text x="790" y="207">timeline sections regenerated</text>
+          <text x="790" y="222">into wiki pages</text>
+          <text x="790" y="245">answer cards</text>
+        </g>
+      </svg>
+    </figure>
+
+    <p class="pull">Raw stays raw.<span class="sep">·</span>Judgment is the agent's.<span class="sep">·</span>Structure is derived.<span class="sep">·</span>Views are disposable.</p>
+  </section>
+
+  <!-- ============================ LINEAGE ============================ -->
+  <section>
+    <p class="eyebrow">Lineage</p>
+    <h2>Thirty years in the making.</h2>
+    <div class="lineage-strip">
+      <div class="lin-node">
+        <div class="lin-name">Lifestreams</div>
+        <div class="lin-meta">Gelernter · mid-'90s</div>
+        <div class="lin-gist">Time as the organizing axis — but no machine understanding of the stream.</div>
+      </div>
+      <div class="lin-arrow">→</div>
+      <div class="lin-node">
+        <div class="lin-name">Themail</div>
+        <div class="lin-meta">Viégas · 2006</div>
+        <div class="lin-gist">Topic × time made visible — capped at keyword extraction.</div>
+      </div>
+      <div class="lin-arrow">→</div>
+      <div class="lin-node">
+        <div class="lin-name">LLM Wiki</div>
+        <div class="lin-meta">Karpathy · 2025</div>
+        <div class="lin-gist">Machine-maintained synthesis with provenance — but no timeline.</div>
+      </div>
+      <div class="lin-arrow">→</div>
+      <div class="lin-node is-last">
+        <div class="lin-name">Meridian</div>
+        <div class="lin-meta">2026</div>
+        <div class="lin-gist">The synthesis of all three.</div>
+      </div>
+    </div>
+    <p class="lineage-cap">Completing a thirty-year-old idea with the layer it was always missing.</p>
+  </section>
+
+  <!-- ============================ STATUS ============================ -->
+  <section>
+    <p class="eyebrow">Status</p>
+    <h2>Where it stands.</h2>
+    <p>Design phase complete: a design brief, an interaction spec, and a working interactive mockup — two-axis zoom, search lens, fake data. Built bespoke-first against its owner's real mail, with two product-shaped seams kept clean from day one: a source-agnostic event index, and a JSON query API between index and renderer.</p>
+  </section>
+
+  <footer class="foot">Meridian is a working title · design one-pager · 2026</footer>
+
+</div>

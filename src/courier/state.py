@@ -108,6 +108,16 @@ class StateStore:
             """)
             self._conn.commit()
 
+    @property
+    def connection(self) -> sqlite3.Connection:
+        """The underlying SQLite connection, for modules that keep their own
+        tables in the same ``courier.db`` (``topics.TopicIndex``).
+
+        Sharers must not change connection-wide settings (``row_factory``,
+        isolation level); set them per cursor instead.
+        """
+        return self._conn
+
     def _now(self) -> str:
         return datetime.now(timezone.utc).isoformat()
 

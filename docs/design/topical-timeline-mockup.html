@@ -1,0 +1,2757 @@
+<meta charset="utf-8">
+<title>Meridian — Topic × Time</title>
+<style>
+  /* ---------------------------------------------------------------------
+     Tokens — palette per dataviz skill (categorical slots 1-5, chrome/ink
+     from the reference instance). Light values on :root, dark overrides
+     under the media query, then both explicit data-theme overrides so the
+     viewer's toggle always wins over the OS preference.
+  --------------------------------------------------------------------- */
+  :root {
+    --surface-page:     #f9f9f7;
+    --surface-panel:    #fcfcfb;
+    --ink-primary:      #0b0b0b;
+    --ink-secondary:    #52514e;
+    --ink-muted:        #898781;
+    --grid-line:        #e1e0d9;
+    --axis-line:        #c3c2b7;
+    --border-hair:      rgba(11,11,11,0.10);
+    --hover-wash:        rgba(11,11,11,0.045);
+    --span-alpha: 0.14;
+
+    --series-1: #2a78d6; /* Northwind — blue */
+    --series-2: #1baf7a; /* Courier — aqua */
+    --series-3: #eda100; /* Family & Travel — yellow */
+    --series-4: #008300; /* Finance & Legal — green */
+    --series-5: #4a3aa7; /* Health — violet */
+    --now-accent: #e34948;
+
+    --popover-shadow: 0 12px 32px rgba(11,11,11,0.16), 0 2px 8px rgba(11,11,11,0.10);
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --surface-page:   #0d0d0d;
+      --surface-panel:  #1a1a19;
+      --ink-primary:    #ffffff;
+      --ink-secondary:  #c3c2b7;
+      --ink-muted:      #898781;
+      --grid-line:      #2c2c2a;
+      --axis-line:      #383835;
+      --border-hair:    rgba(255,255,255,0.10);
+      --hover-wash:     rgba(255,255,255,0.06);
+      --span-alpha: 0.22;
+
+      --series-1: #3987e5;
+      --series-2: #199e70;
+      --series-3: #c98500;
+      --series-4: #008300;
+      --series-5: #9085e9;
+      --now-accent: #e66767;
+
+      --popover-shadow: 0 12px 32px rgba(0,0,0,0.5), 0 2px 8px rgba(0,0,0,0.4);
+    }
+  }
+  :root[data-theme="dark"] {
+    --surface-page:   #0d0d0d;
+    --surface-panel:  #1a1a19;
+    --ink-primary:    #ffffff;
+    --ink-secondary:  #c3c2b7;
+    --ink-muted:      #898781;
+    --grid-line:      #2c2c2a;
+    --axis-line:      #383835;
+    --border-hair:    rgba(255,255,255,0.10);
+    --hover-wash:     rgba(255,255,255,0.06);
+    --span-alpha: 0.22;
+    --series-1: #3987e5;
+    --series-2: #199e70;
+    --series-3: #c98500;
+    --series-4: #008300;
+    --series-5: #9085e9;
+    --now-accent: #e66767;
+    --popover-shadow: 0 12px 32px rgba(0,0,0,0.5), 0 2px 8px rgba(0,0,0,0.4);
+  }
+  :root[data-theme="light"] {
+    --surface-page:   #f9f9f7;
+    --surface-panel:  #fcfcfb;
+    --ink-primary:    #0b0b0b;
+    --ink-secondary:  #52514e;
+    --ink-muted:      #898781;
+    --grid-line:      #e1e0d9;
+    --axis-line:      #c3c2b7;
+    --border-hair:    rgba(11,11,11,0.10);
+    --hover-wash:     rgba(11,11,11,0.045);
+    --span-alpha: 0.14;
+    --series-1: #2a78d6;
+    --series-2: #1baf7a;
+    --series-3: #eda100;
+    --series-4: #008300;
+    --series-5: #4a3aa7;
+    --now-accent: #e34948;
+    --popover-shadow: 0 12px 32px rgba(11,11,11,0.16), 0 2px 8px rgba(11,11,11,0.10);
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: var(--surface-page);
+    overflow-x: hidden;
+  }
+  body {
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    color: var(--ink-primary);
+  }
+  button { font-family: inherit; }
+
+  .meridian {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    min-height: 560px;
+    width: 100%;
+    overflow: hidden;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  .popover { -webkit-user-select: text; user-select: text; }
+
+  /* ---------------------------- header ---------------------------- */
+  .mtop {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 0 18px;
+    height: 56px;
+    flex: 0 0 56px;
+    background: var(--surface-panel);
+    border-bottom: 1px solid var(--border-hair);
+    z-index: 5;
+  }
+  .brand {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 1px;
+    min-width: 0;
+  }
+  .brand-name {
+    font-size: 15px;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+    line-height: 1.1;
+  }
+  .brand-sub {
+    font-size: 10.5px;
+    color: var(--ink-muted);
+    letter-spacing: 0.02em;
+    line-height: 1.2;
+    white-space: nowrap;
+  }
+  .mtop-controls {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex: 0 0 auto;
+  }
+  .crumb {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: transparent;
+    border: 1px solid var(--border-hair);
+    color: var(--ink-secondary);
+    font-size: 12px;
+    font-weight: 550;
+    padding: 6px 11px;
+    border-radius: 7px;
+    cursor: pointer;
+    transition: background-color .12s ease, color .12s ease;
+  }
+  .crumb:hover { background: var(--hover-wash); color: var(--ink-primary); }
+  .crumb[hidden] { display: none; }
+
+  .zoomctl {
+    display: flex;
+    align-items: center;
+    gap: 0;
+    border: 1px solid var(--border-hair);
+    border-radius: 8px;
+    overflow: hidden;
+    background: var(--surface-panel);
+  }
+  .zoomctl button {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: var(--ink-primary);
+    width: 30px;
+    height: 30px;
+    font-size: 15px;
+    line-height: 1;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: background-color .12s ease;
+  }
+  .zoomctl button:hover:not(:disabled) { background: var(--hover-wash); }
+  .zoomctl button:disabled { color: var(--ink-muted); opacity: .45; cursor: default; }
+  .zoomlabel {
+    min-width: 130px;
+    text-align: center;
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    color: var(--ink-secondary);
+    border-left: 1px solid var(--border-hair);
+    border-right: 1px solid var(--border-hair);
+    height: 30px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-variant-numeric: tabular-nums;
+  }
+
+  button:focus-visible, .glyph:focus-visible, [tabindex]:focus-visible {
+    outline: 2px solid var(--series-1);
+    outline-offset: 2px;
+  }
+
+  /* ---------------------------- body ---------------------------- */
+  .mbody {
+    flex: 1 1 auto;
+    display: flex;
+    min-height: 0;
+    position: relative;
+  }
+
+  .sidebar {
+    flex: 0 0 232px;
+    width: 232px;
+    background: var(--surface-panel);
+    border-right: 1px solid var(--border-hair);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    touch-action: none;
+  }
+  .sidebar-head {
+    flex: 0 0 28px;
+    height: 28px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 8px;
+    border-bottom: 1px solid var(--border-hair);
+    background: var(--surface-panel);
+  }
+  .sidebar-head button {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: var(--ink-secondary);
+    width: 22px;
+    height: 22px;
+    border-radius: 5px;
+    font-size: 13px;
+    line-height: 1;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: background-color .12s ease;
+  }
+  .sidebar-head button:hover:not(:disabled) { background: var(--hover-wash); color: var(--ink-primary); }
+  .sidebar-head button:disabled { opacity: .35; cursor: default; }
+  .topic-label {
+    font-size: 9.5px;
+    font-weight: 650;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--ink-muted);
+  }
+  .sidebar-scroll {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    overflow-x: hidden;
+    scrollbar-width: thin;
+  }
+  .sidebar-body { position: relative; }
+
+  .lane-row {
+    position: absolute;
+    left: 0; right: 0;
+    height: 36px;
+    display: flex;
+    align-items: center;
+    padding: 0 10px;
+    gap: 6px;
+    border-bottom: 1px solid transparent;
+    transition: top .24s cubic-bezier(.2,.7,.3,1), opacity .2s ease, background-color .1s ease;
+  }
+  .lane-row.is-hover { background: var(--hover-wash); }
+  .lane-row.is-child { padding-left: 26px; }
+  .lane-row.is-focused-root { background: var(--hover-wash); }
+
+  .chevron {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: var(--ink-muted);
+    width: 16px;
+    height: 16px;
+    flex: 0 0 16px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    font-size: 10px;
+    border-radius: 4px;
+    transition: transform .2s ease, background-color .12s ease;
+  }
+  .chevron:hover { background: var(--hover-wash); color: var(--ink-primary); }
+  .chevron.is-open { transform: rotate(90deg); }
+  .chevron-spacer { width: 16px; flex: 0 0 16px; }
+
+  .swatch {
+    width: 8px; height: 8px;
+    border-radius: 2px;
+    flex: 0 0 8px;
+  }
+
+  .lane-name {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: var(--ink-primary);
+    font-size: 12.5px;
+    font-weight: 560;
+    text-align: left;
+    padding: 3px 4px;
+    margin: 0 -4px;
+    border-radius: 5px;
+    cursor: pointer;
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    transition: background-color .12s ease, color .12s ease;
+  }
+  .lane-name:hover { background: var(--hover-wash); color: var(--series-1); }
+  .lane-row.is-child .lane-name { font-weight: 480; font-size: 12px; }
+
+  .lane-count {
+    font-size: 10.5px;
+    color: var(--ink-muted);
+    font-variant-numeric: tabular-nums;
+    flex: 0 0 auto;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: var(--hover-wash);
+  }
+
+  /* ---------------------------- canvas ---------------------------- */
+  .canvas-wrap {
+    flex: 1 1 auto;
+    position: relative;
+    min-width: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    background: var(--surface-panel);
+    cursor: grab;
+    touch-action: none;
+  }
+  .canvas-wrap.is-dragging { cursor: grabbing; }
+  .mcanvas { display: block; }
+
+  .legend-wrap { position: relative; }
+  .legend-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: transparent;
+    border: 1px solid var(--border-hair);
+    color: var(--ink-secondary);
+    font-size: 12px;
+    font-weight: 550;
+    padding: 6px 11px;
+    border-radius: 7px;
+    cursor: pointer;
+    height: 32px;
+    transition: background-color .12s ease, color .12s ease;
+  }
+  .legend-btn:hover, .legend-btn[aria-expanded="true"] { background: var(--hover-wash); color: var(--ink-primary); }
+  .legend-btn .caret { font-size: 9px; color: var(--ink-muted); }
+  .legend-pop {
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    z-index: 40;
+    background: var(--surface-panel);
+    border: 1px solid var(--border-hair);
+    border-radius: 9px;
+    padding: 8px 12px 9px 10px;
+    box-shadow: var(--popover-shadow);
+    font-size: 10.5px;
+    color: var(--ink-secondary);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 168px;
+    white-space: nowrap;
+  }
+  .legend-pop[hidden] { display: none; }
+  .legend-title {
+    font-size: 9.5px;
+    font-weight: 650;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--ink-muted);
+    margin-bottom: 1px;
+  }
+  .legend-row { display: flex; align-items: center; gap: 7px; }
+  .legend-row .glyph-swatch { width: 16px; height: 16px; flex: 0 0 16px; }
+  .legend-hint { color: var(--ink-muted); font-size: 9.5px; margin-top: 2px; }
+
+  /* ---------------------------- search ---------------------------- */
+  .search-wrap {
+    position: relative;
+    margin-left: auto;
+    flex: 0 1 260px;
+    min-width: 140px;
+  }
+  .search-wrap input {
+    -webkit-user-select: text;
+    user-select: text;
+    width: 100%;
+    height: 32px;
+    box-sizing: border-box;
+    background: var(--surface-panel);
+    border: 1px solid var(--border-hair);
+    border-radius: 7px;
+    color: var(--ink-primary);
+    font: inherit;
+    font-size: 12px;
+    padding: 0 26px 0 10px;
+    outline: none;
+  }
+  .search-wrap input::placeholder { color: var(--ink-muted); }
+  .search-wrap input:focus { border-color: var(--series-1); }
+  .search-clear {
+    position: absolute;
+    right: 4px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 22px; height: 22px;
+    border: none;
+    border-radius: 5px;
+    background: var(--hover-wash);
+    color: var(--ink-secondary);
+    font-size: 13px;
+    line-height: 1;
+    cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .search-clear:hover { color: var(--ink-primary); }
+  .search-clear[hidden] { display: none; }
+  .search-hint {
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    z-index: 45;
+    width: 280px;
+    background: var(--surface-panel);
+    border: 1px solid var(--border-hair);
+    border-radius: 9px;
+    box-shadow: var(--popover-shadow);
+    padding: 10px 12px;
+    font-size: 11.5px;
+    color: var(--ink-secondary);
+  }
+  .search-hint[hidden] { display: none; }
+  .search-hint .hint-title {
+    font-size: 9.5px;
+    font-weight: 650;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--ink-muted);
+    margin-bottom: 6px;
+  }
+  .search-hint button {
+    display: block;
+    width: 100%;
+    text-align: left;
+    background: transparent;
+    border: none;
+    border-radius: 5px;
+    color: var(--series-1);
+    font: inherit;
+    font-size: 12px;
+    padding: 4px 6px;
+    cursor: pointer;
+  }
+  .search-hint button:hover { background: var(--hover-wash); }
+
+  /* ---------------------------- search lens overlays ---------------------------- */
+  .lens-card {
+    position: absolute;
+    top: 36px;
+    left: 12px;
+    z-index: 10;
+    width: 290px;
+    max-width: calc(100% - 240px);
+    background: var(--surface-panel);
+    border: 1px solid var(--border-hair);
+    border-radius: 11px;
+    box-shadow: var(--popover-shadow);
+    padding: 11px 14px 12px;
+  }
+  .lens-card[hidden] { display: none; }
+  .lens-card .lc-kicker {
+    font-size: 9.5px;
+    font-weight: 650;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--ink-muted);
+    margin-bottom: 5px;
+  }
+  .lens-card .lc-text {
+    font-size: 12.5px;
+    line-height: 1.5;
+    color: var(--ink-primary);
+    margin-bottom: 8px;
+  }
+  .lens-card .lc-prov {
+    font-size: 10.5px;
+    color: var(--ink-muted);
+    border-top: 1px solid var(--border-hair);
+    padding-top: 7px;
+    font-variant-numeric: tabular-nums;
+  }
+  .lens-card .lc-wiki {
+    display: inline-block;
+    margin-top: 7px;
+    font-size: 12px;
+    font-weight: 550;
+    color: var(--series-1);
+    text-decoration: none;
+    cursor: default;
+  }
+  .lens-card .lc-wiki:hover { text-decoration: underline; }
+
+  .lens-rail {
+    position: absolute;
+    top: 36px;
+    right: 10px;
+    z-index: 10;
+    width: 208px;
+    max-height: calc(100% - 56px);
+    overflow-y: auto;
+    background: var(--surface-panel);
+    border: 1px solid var(--border-hair);
+    border-radius: 11px;
+    box-shadow: var(--popover-shadow);
+    padding: 9px 8px 8px;
+  }
+  .lens-rail[hidden] { display: none; }
+  .lens-rail .rail-title {
+    font-size: 9.5px;
+    font-weight: 650;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--ink-muted);
+    margin: 0 4px 6px;
+  }
+  .rail-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 7px;
+    width: 100%;
+    background: transparent;
+    border: none;
+    border-radius: 7px;
+    padding: 5px 6px;
+    cursor: pointer;
+    text-align: left;
+    font: inherit;
+  }
+  .rail-item:hover { background: var(--hover-wash); }
+  .rail-item .rail-num {
+    flex: 0 0 16px;
+    width: 16px; height: 16px;
+    border-radius: 999px;
+    background: var(--ink-primary);
+    color: var(--surface-panel);
+    font-size: 9.5px;
+    font-weight: 700;
+    display: flex; align-items: center; justify-content: center;
+    margin-top: 1px;
+  }
+  .rail-item .rail-body { min-width: 0; }
+  .rail-item .rail-t {
+    font-size: 11.5px;
+    font-weight: 560;
+    color: var(--ink-primary);
+    line-height: 1.3;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+  .rail-item .rail-d {
+    font-size: 10px;
+    color: var(--ink-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .edge-chip {
+    position: absolute;
+    top: 46%;
+    z-index: 9;
+    background: var(--surface-panel);
+    border: 1px solid var(--border-hair);
+    border-radius: 999px;
+    padding: 5px 11px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--ink-secondary);
+    cursor: pointer;
+    box-shadow: var(--popover-shadow);
+  }
+  .edge-chip:hover { color: var(--ink-primary); background: var(--hover-wash); }
+  .edge-chip.left { left: 10px; }
+  .edge-chip.right { right: 10px; }
+
+  .lane-row.is-dim { opacity: .4; }
+
+  /* ---------------------------- tooltip ---------------------------- */
+  .tooltip {
+    position: fixed;
+    z-index: 30;
+    pointer-events: none;
+    background: var(--ink-primary);
+    color: var(--surface-panel);
+    font-size: 11px;
+    line-height: 1.35;
+    padding: 6px 9px;
+    border-radius: 6px;
+    max-width: 240px;
+    box-shadow: 0 6px 18px rgba(0,0,0,0.25);
+    transform: translate(-50%, calc(-100% - 10px));
+  }
+  .tooltip[hidden] { display: none; }
+  .tooltip b { font-weight: 650; }
+  .tooltip .tt-date { opacity: .72; font-variant-numeric: tabular-nums; }
+
+  /* ---------------------------- popover ---------------------------- */
+  .popover-backdrop {
+    position: absolute;
+    inset: 0;
+    z-index: 20;
+    background: transparent;
+  }
+  .popover-backdrop[hidden] { display: none; }
+  .popover {
+    position: absolute;
+    z-index: 21;
+    width: 300px;
+    max-width: calc(100vw - 40px);
+    background: var(--surface-panel);
+    border: 1px solid var(--border-hair);
+    border-radius: 12px;
+    box-shadow: var(--popover-shadow);
+    padding: 14px 16px 14px;
+    animation: pop-in .14s cubic-bezier(.2,.8,.3,1);
+  }
+  .popover[hidden] { display: none; }
+  @keyframes pop-in {
+    from { opacity: 0; transform: translateY(4px) scale(.98); }
+    to   { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  .pop-close {
+    position: absolute;
+    top: 8px; right: 8px;
+    width: 22px; height: 22px;
+    border-radius: 6px;
+    border: none;
+    background: transparent;
+    color: var(--ink-muted);
+    font-size: 14px;
+    cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .pop-close:hover { background: var(--hover-wash); color: var(--ink-primary); }
+  .pop-kicker {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 9.5px;
+    font-weight: 650;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--ink-muted);
+    margin-bottom: 7px;
+  }
+  .pop-kicker .dot { width: 7px; height: 7px; border-radius: 2px; }
+  .pop-title {
+    font-size: 14px;
+    font-weight: 640;
+    line-height: 1.3;
+    margin: 0 0 3px;
+    padding-right: 18px;
+    text-wrap: balance;
+  }
+  .pop-date {
+    font-size: 11px;
+    color: var(--ink-muted);
+    font-variant-numeric: tabular-nums;
+    margin-bottom: 10px;
+  }
+  .pop-field { margin-bottom: 8px; }
+  .pop-field:last-of-type { margin-bottom: 10px; }
+  .pop-label {
+    font-size: 9.5px;
+    font-weight: 650;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--ink-muted);
+    margin-bottom: 2px;
+  }
+  .pop-value {
+    font-size: 12.5px;
+    color: var(--ink-primary);
+    line-height: 1.45;
+  }
+  .pop-value.muted { color: var(--ink-secondary); }
+  .pop-outcomes { margin: 2px 0 0; padding-left: 16px; }
+  .pop-outcomes li { font-size: 12.5px; line-height: 1.45; margin-bottom: 2px; }
+  .pop-source {
+    font-size: 10.5px;
+    color: var(--ink-muted);
+    border-top: 1px solid var(--border-hair);
+    padding-top: 8px;
+    margin-top: 4px;
+    font-variant-numeric: tabular-nums;
+  }
+  .pop-wiki {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    margin-top: 9px;
+    font-size: 12px;
+    font-weight: 550;
+    color: var(--series-1);
+    text-decoration: none;
+    cursor: default;
+  }
+  .pop-wiki:hover { text-decoration: underline; }
+  .future-tag {
+    display: inline-block;
+    font-size: 9px;
+    font-weight: 650;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--ink-muted);
+    border: 1px solid var(--border-hair);
+    border-radius: 4px;
+    padding: 1px 5px;
+    margin-left: 6px;
+  }
+
+  /* ---------------------------- footer ---------------------------- */
+  .mfoot {
+    flex: 0 0 32px;
+    height: 32px;
+    display: flex;
+    align-items: center;
+    padding: 0 18px;
+    font-size: 11px;
+    color: var(--ink-muted);
+    background: var(--surface-panel);
+    border-top: 1px solid var(--border-hair);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .lane-row, .chevron, .popover { transition: none !important; animation: none !important; }
+  }
+
+  @media (max-width: 720px) {
+    .sidebar { flex-basis: 168px; width: 168px; }
+    .brand-sub { display: none; }
+  }
+</style>
+
+<div class="meridian" id="app" data-theme-root>
+  <header class="mtop">
+    <div class="brand">
+      <span class="brand-name">Meridian</span>
+      <span class="brand-sub">topic × time — a mockup, fake data</span>
+    </div>
+    <div class="search-wrap" id="searchWrap">
+      <input id="searchInput" type="text" placeholder="Search everything…" autocomplete="off" spellcheck="false" aria-label="Search">
+      <button class="search-clear" id="searchClear" type="button" hidden aria-label="Clear search">×</button>
+      <div class="search-hint" id="searchHint" hidden></div>
+    </div>
+    <div class="mtop-controls">
+      <button class="crumb" id="crumb" type="button" hidden>← All topics</button>
+      <div class="legend-wrap" id="legendWrap">
+        <button class="legend-btn" id="legendBtn" type="button" aria-expanded="false" aria-haspopup="true">Legend <span class="caret">▾</span></button>
+        <div class="legend-pop" id="legendPop" hidden></div>
+      </div>
+      <div class="zoomctl">
+        <button id="zoomOut" type="button" aria-label="Zoom out">⊖</button>
+        <span class="zoomlabel" id="zoomLabel">Month</span>
+        <button id="zoomIn" type="button" aria-label="Zoom in">⊕</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="mbody">
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-head">
+        <button id="topicOut" type="button" aria-label="Merge topic lanes">⊖</button>
+        <span class="topic-label" id="topicLabel">Topics</span>
+        <button id="topicIn" type="button" aria-label="Split topic lanes">⊕</button>
+      </div>
+      <div class="sidebar-scroll" id="sidebarScroll">
+        <div class="sidebar-body" id="sidebarBody"></div>
+      </div>
+    </aside>
+
+    <div class="canvas-wrap" id="canvasWrap">
+      <svg class="mcanvas" id="svg" xmlns="http://www.w3.org/2000/svg"></svg>
+      <div class="lens-card" id="lensCard" hidden></div>
+      <div class="lens-rail" id="lensRail" hidden></div>
+      <div id="edgeChips"></div>
+      <div class="tooltip" id="tooltip" hidden></div>
+      <div class="popover-backdrop" id="popoverBackdrop" hidden></div>
+      <div class="popover" id="popover" hidden role="dialog" aria-modal="false"></div>
+    </div>
+  </div>
+
+  <footer class="mfoot">Meridian — design mockup · fake data · no wiring · zoom: scroll or ⊖⊕ · pan: drag · search: try 'pilot site pricing agreement'</footer>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  /* =====================================================================
+     0. CONSTANTS
+  ===================================================================== */
+  var DAY_MS = 86400000;
+  var TODAY = new Date(2026, 6, 8); // 2026-07-08, month is 0-indexed
+  var ROW_H = 36;
+  var TOP_PAD = 28; // axis band above the lane rows; matches the sidebar header strip
+  var MONTH_ABBR = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+  var TOPIC_LEVELS = [
+    { label: "Everything" },
+    { label: "Groups" },
+    { label: "Topics" },
+    { label: "Subtopics" }
+  ];
+  var REDUCED_MOTION = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  var LEVEL_ORDER = ["year","quarter","month","week"];
+  var LEVELS = {
+    year:    { px: 1.15, label: "Year" },
+    quarter: { px: 4.2,  label: "Quarter" },
+    month:   { px: 15,   label: "Month" },
+    week:    { px: 64,   label: "Week" }
+  };
+  var PX_MIN = 0.55, PX_MAX = 240;
+
+  function levelFromPx(px) {
+    if (px < 2.5) return "year";
+    if (px < 8.6) return "quarter";
+    if (px < 30) return "month";
+    return "week";
+  }
+
+  function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+  function lerp(a, b, t) { return a + (b - a) * t; }
+  function easeOutCubic(t) { return 1 - Math.pow(1 - t, 3); }
+
+  function d(y, m, day) { return new Date(y, m - 1, day); }
+  function parseISO(s) {
+    var parts = s.split("-");
+    return new Date(+parts[0], +parts[1] - 1, +parts[2]);
+  }
+  function daysWorld(date) { return date.getTime() / DAY_MS; }
+  function fmtDate(date) {
+    return MONTH_ABBR[date.getMonth()] + " " + date.getDate() + ", " + date.getFullYear();
+  }
+  function fmtDateShort(date) {
+    return MONTH_ABBR[date.getMonth()] + " " + date.getDate();
+  }
+  function isFuture(date) { return date.getTime() > TODAY.getTime(); }
+
+  /* deterministic small hash -> string, for fake message/thread ids */
+  function hash5(str) {
+    var h = 0;
+    for (var i = 0; i < str.length; i++) { h = (h * 31 + str.charCodeAt(i)) >>> 0; }
+    return (h % 0xfffff).toString(16).padStart(5, "0");
+  }
+
+  /* =====================================================================
+     1. FAKE DATA
+  ===================================================================== */
+  var LANES = [
+    { id: "northwind", name: "Northwind", color: 1, featured: true, children: [
+        { id: "northwind-contract", name: "Contract" },
+        { id: "northwind-rollout", name: "Rollout" },
+        { id: "northwind-clinical", name: "Clinical Data" },
+        { id: "northwind-team", name: "Team" }
+      ]
+    },
+    { id: "courier", name: "Courier", color: 2 },
+    { id: "family", name: "Family & Travel", color: 3 },
+    { id: "finance", name: "Finance & Legal", color: 4 },
+    { id: "health", name: "Health", color: 5 }
+  ];
+
+  /* Super-group tree for the topic-zoom ladder:
+     everything (L0) → work / personal (L1) → five topics (L2) → subtopics (L3) */
+  function laneById(id) { for (var i = 0; i < LANES.length; i++) { if (LANES[i].id === id) return LANES[i]; } return null; }
+  var GROUP_WORK = { id: "work", name: "Work", group: true, children: [laneById("northwind"), laneById("courier")] };
+  var GROUP_PERSONAL = { id: "personal", name: "Personal", group: true, children: [laneById("family"), laneById("finance"), laneById("health")] };
+  var ROOT = { id: "everything", name: "Everything", group: true, children: [GROUP_WORK, GROUP_PERSONAL] };
+
+  var NODE_BY_ID = {};
+  var PARENT_OF = {};
+  var TOPLEVEL_OF = {};
+  var DEPTH_OF = {};
+  var LANES_UNDER = {};
+  (function indexTree() {
+    function walk(node, parent, depth) {
+      NODE_BY_ID[node.id] = node;
+      PARENT_OF[node.id] = parent ? parent.id : null;
+      DEPTH_OF[node.id] = depth;
+      var lanes = node.group ? [] : [node.id];
+      (node.children || []).forEach(function (c) {
+        lanes = lanes.concat(walk(c, node, depth + 1));
+      });
+      LANES_UNDER[node.id] = lanes;
+      return lanes;
+    }
+    walk(ROOT, null, 0);
+    // real top-level topic per lane (for colors + wiki names): nearest non-group depth-2 ancestor
+    Object.keys(NODE_BY_ID).forEach(function (id) {
+      if (NODE_BY_ID[id].group) { TOPLEVEL_OF[id] = id; return; }
+      var cur = id;
+      while (cur && DEPTH_OF[cur] > 2) cur = PARENT_OF[cur];
+      TOPLEVEL_OF[id] = cur;
+    });
+  })();
+
+  function colorVar(laneId) {
+    var node = NODE_BY_ID[laneId];
+    if (node && node.group) return "var(--ink-muted)";
+    var top = NODE_BY_ID[TOPLEVEL_OF[laneId]];
+    return "var(--series-" + (top ? top.color : 1) + ")";
+  }
+
+  var EVENTS = [];
+  var evSeq = 0;
+  function addEvent(ev) {
+    ev.id = "ev" + (evSeq++);
+    ev.dateObj = parseISO(ev.date);
+    ev.future = isFuture(ev.dateObj);
+    if (!ev.salience) ev.salience = "medium";
+    EVENTS.push(ev);
+  }
+
+  function emailBurst(lane, startISO, threadIds, rows) {
+    var start = parseISO(startISO);
+    rows.forEach(function (r, i) {
+      var day = new Date(start);
+      day.setDate(day.getDate() + r[0]);
+      addEvent({
+        lane: lane, type: "email", salience: "low",
+        date: day.getFullYear() + "-" + String(day.getMonth() + 1).padStart(2, "0") + "-" + String(day.getDate()).padStart(2, "0"),
+        title: r[2], from: r[1], gist: r[3],
+        msgId: "m_" + hash5(lane + r[2] + i),
+        threadId: threadIds[i % threadIds.length]
+      });
+    });
+  }
+
+  /* ---- Northwind : topic initiation ---- */
+  addEvent({ lane: "northwind", type: "init", salience: "high", date: "2025-10-14",
+    title: "Intro from Dana Whitfield",
+    from: "Dana Whitfield <dana.whitfield@meridianhealthpartners.com>",
+    gist: "Cold intro on behalf of Northwind Therapeutics — exploring a clinical data-sharing pilot.",
+    msgId: "m_8f3a2", threadId: "t_4c19" });
+
+  /* ---- Northwind / Contract ---- */
+  addEvent({ lane: "northwind-contract", type: "milestone", salience: "medium", date: "2025-11-03",
+    title: "Contract terms proposal sent",
+    note: "Sent initial commercial terms — 3-year term, tiered volume pricing.",
+    sourceLabel: "email · m_1c77e · thread t_4c19" });
+  addEvent({ lane: "northwind-contract", type: "meeting", salience: "high", date: "2025-11-18",
+    title: "Contract kickoff call",
+    attendees: ["Jim Perry", "Dana Whitfield", "Priya Nakamura (Legal)"],
+    outcomes: ["Agreed to target signature by mid-January.", "Northwind to send redlines on indemnification by Nov 25."],
+    sourceLabel: "Granola transcript" });
+  addEvent({ lane: "northwind-contract", type: "meeting", salience: "medium", date: "2025-12-09",
+    title: "Redline review call",
+    attendees: ["Jim Perry", "Priya Nakamura (Legal)", "Tom Osei (Northwind Legal)"],
+    outcomes: ["Indemnification cap resolved at 2x contract value.", "Data residency clause deferred to the Clinical Data track."],
+    sourceLabel: "Granola transcript" });
+  addEvent({ lane: "northwind-contract", type: "meeting", salience: "medium", date: "2026-01-08",
+    title: "Final terms walkthrough",
+    attendees: ["Jim Perry", "Dana Whitfield"],
+    outcomes: ["Final pricing confirmed.", "Signature scheduled for Jan 16."],
+    sourceLabel: "Granola transcript" });
+  addEvent({ lane: "northwind-contract", type: "decision", salience: "high", date: "2026-01-16",
+    title: "MSA signed",
+    note: "Master Services Agreement executed by both parties — 3-year initial term.",
+    sourceLabel: "email · m_9a02b · thread t_4c19" });
+  emailBurst("northwind-contract", "2025-11-01", ["t_4c19", "t_4c22"], [
+    [0, "Priya Nakamura", "Re: redline pass", "Comments back on Section 7 indemnification."],
+    [3, "Dana Whitfield", "Signature packet", "DocuSign packet queued, pending legal sign-off."],
+    [6, "Tom Osei", "Insurance certificate attached", "COI for the MSA insurance rider."],
+    [10, "Priya Nakamura", "Re: data residency question", "Flagging for the Clinical Data track instead."],
+    [13, "Dana Whitfield", "Vendor onboarding form", "Standard W-9 + banking details request."],
+    [17, "Tom Osei", "Re: MSA v3 draft", "Third pass incorporating Nov 18 call notes."],
+    [21, "Dana Whitfield", "Billing contact confirmation", "Confirming AP contact for invoicing."],
+    [25, "Priya Nakamura", "Re: indemnification language", "Cap language finalized post-call."],
+    [29, "Tom Osei", "Legal hold question", "Confirming no open litigation holds apply."],
+    [34, "Dana Whitfield", "Re: contract kickoff follow-up", "Action items recap from the Nov 18 call."],
+    [39, "Priya Nakamura", "SOW attachment for review", "Statement of work draft v1."],
+    [45, "Dana Whitfield", "Re: final pricing table", "Updated tiered pricing after Jan 8 call."],
+    [49, "Tom Osei", "W-9 request", "Needed before countersignature."],
+    [54, "Dana Whitfield", "Re: signature scheduling", "Proposing Jan 16 for countersignature."],
+    [61, "Dana Whitfield", "Countersigned copy attached", "Fully executed MSA attached for records."],
+    [63, "Priya Nakamura", "Re: MSA effective date", "Confirming Jan 16 as the effective date."],
+    [66, "Tom Osei", "Re: renewal notice window", "90-day notice period per Section 12."],
+    [70, "Dana Whitfield", "Re: onboarding kickoff timing", "Proposing rollout kickoff for early March."]
+  ]);
+
+  /* ---- Northwind / Rollout ---- */
+  addEvent({ lane: "northwind-rollout", type: "meeting", salience: "high", date: "2026-03-03",
+    title: "Rollout kickoff",
+    attendees: ["Jim Perry", "Dana Whitfield", "Marcus Webb (PM)"],
+    outcomes: ["Defined a 3-site pilot approach.", "Site selection criteria due Mar 20."],
+    sourceLabel: "Granola transcript" });
+  [
+    ["2026-03-17", "Rollout check-in", ["Site criteria narrowed to 5 candidates.", "IT security review requested for two sites."]],
+    ["2026-03-31", "Rollout check-in", ["Site visits scheduled for early April.", "Draft training curriculum reviewed."]],
+    ["2026-04-14", "Rollout check-in", ["Riverbend and two alternates shortlisted.", "EHR integration scoped for Riverbend."]],
+    ["2026-04-28", "Rollout check-in", ["Confirmed pilot go-live target of June 1.", "Consent forms finalized with Legal."]],
+    ["2026-05-12", "Rollout check-in", ["Staff training dates locked for late May.", "Support escalation path documented."]],
+    ["2026-05-26", "Rollout check-in", ["Go-live checklist walked end-to-end.", "No open blockers ahead of June 1."]]
+  ].forEach(function (m) {
+    addEvent({ lane: "northwind-rollout", type: "meeting", salience: "medium", date: m[0], title: m[1],
+      attendees: ["Jim Perry", "Marcus Webb (PM)", "Dana Whitfield"], outcomes: m[2], sourceLabel: "Granola transcript" });
+  });
+  addEvent({ lane: "northwind-rollout", type: "decision", salience: "high", date: "2026-04-22",
+    title: "Pilot site selected",
+    note: "Selected Riverbend Medical Center as the lead pilot site over two alternates.",
+    sourceLabel: "Granola transcript" });
+  addEvent({ lane: "northwind-rollout", type: "milestone", salience: "high", date: "2026-06-01",
+    title: "Pilot go-live at Riverbend",
+    note: "Riverbend Medical Center pilot went live on schedule.",
+    sourceLabel: "calendar · c_66a20" });
+  [
+    ["2026-06-09", ["First-week pilot metrics reviewed — adoption ahead of plan.", "Two workflow bugs triaged to the support queue."]],
+    ["2026-06-23", ["Support ticket volume trending down week over week.", "Draft phase 1 completion criteria circulated."]],
+    ["2026-07-07", ["Phase 2 site list narrowed to 11.", "Staffing plan for Phase 2 training approved."]]
+  ].forEach(function (m) {
+    addEvent({ lane: "northwind-rollout", type: "meeting", salience: "medium", date: m[0], title: "Rollout check-in",
+      attendees: ["Jim Perry", "Marcus Webb (PM)", "Dana Whitfield"], outcomes: m[1], sourceLabel: "Granola transcript" });
+  });
+  addEvent({ lane: "northwind-rollout", type: "decision", salience: "high", date: "2026-06-30",
+    title: "Rollout phase 1 complete",
+    note: "Pilot declared complete — metrics green across all three tracking areas; Phase 2 approved.",
+    sourceLabel: "Granola transcript" });
+  addEvent({ lane: "northwind-rollout", type: "milestone", salience: "high", date: "2026-09-15",
+    title: "Phase 2 go-live",
+    note: "Full rollout to the remaining 11 sites begins.",
+    sourceLabel: "calendar · c_77f1" });
+  [
+    ["2026-07-21", ["Planned: site readiness review."]],
+    ["2026-08-04", ["Planned: Phase 2 site list confirmation."]],
+    ["2026-08-18", ["Planned: training curriculum refresh."]],
+    ["2026-09-01", ["Planned: Phase 2 timeline walkthrough."]],
+    ["2026-09-29", ["Planned: first-week Phase 2 retro."]],
+    ["2026-10-13", ["Planned: Phase 2 metrics review."]]
+  ].forEach(function (m) {
+    addEvent({ lane: "northwind-rollout", type: "meeting", salience: "medium", date: m[0], title: "Rollout check-in",
+      attendees: ["Jim Perry", "Marcus Webb (PM)"], outcomes: m[1], sourceLabel: "Granola transcript" });
+  });
+  emailBurst("northwind-rollout", "2026-03-01", ["t_5510", "t_5514"], [
+    [1, "Marcus Webb", "Site readiness checklist", "Draft checklist for pilot site evaluation."],
+    [4, "Dana Whitfield", "Re: pilot site NDA", "Riverbend legal wants a mutual NDA first."],
+    [9, "Marcus Webb", "Training schedule draft", "Proposed dates for onsite staff training."],
+    [13, "Riverbend IT", "Re: EHR integration question", "Clarifying HL7 feed format on their end."],
+    [18, "Riverbend IT", "IT security review request", "Security questionnaire attached."],
+    [24, "Dana Whitfield", "Re: rollout timeline slip", "One week slip absorbed, go-live date unaffected."],
+    [30, "Marcus Webb", "Signage and consent forms", "Final consent form language attached."],
+    [35, "Riverbend Staff Lead", "Re: site staff training dates", "Confirming May 20–22 for onsite training."],
+    [41, "Marcus Webb", "Data migration plan attached", "Migration runbook v2 for Riverbend."],
+    [47, "Dana Whitfield", "Re: pilot go-live checklist", "Two items left, both owned by Riverbend IT."],
+    [52, "Marcus Webb", "Support escalation contacts", "On-call rotation for pilot week."],
+    [58, "Dana Whitfield", "Re: rollout budget approval", "Budget approved, no changes needed."],
+    [63, "Marcus Webb", "Onsite visit logistics", "Travel plan for the go-live week."],
+    [69, "Riverbend Staff Lead", "Re: pilot metrics dashboard", "Requesting read access ahead of go-live."]
+  ]);
+  emailBurst("northwind-rollout", "2026-06-01", ["t_5520", "t_5523"], [
+    [0, "Marcus Webb", "Go-live day 1 status", "All systems green after morning cutover."],
+    [2, "Riverbend IT", "Re: login issue — resolved", "SSO group membership fix deployed."],
+    [4, "Marcus Webb", "Week 1 metrics snapshot", "Adoption at 74% of trained staff."],
+    [7, "Riverbend Staff Lead", "Re: workflow feedback", "Nurses requesting a one-click reorder shortcut."],
+    [9, "Marcus Webb", "Support queue digest", "Nine tickets open, none critical."],
+    [12, "Dana Whitfield", "Re: exec readout draft", "Draft slides for the phase 1 readout."],
+    [14, "Riverbend Staff Lead", "Re: shortcut request update", "Reorder shortcut shipped in the Tuesday build."],
+    [15, "Marcus Webb", "Week 2 metrics snapshot", "Adoption at 88%; ticket volume halved."],
+    [16, "Riverbend IT", "Scheduled maintenance notice", "Two-hour window Sunday, no pilot impact expected."],
+    [18, "Riverbend IT", "Re: nightly sync warning", "Warning traced to a stale credential, fixed."],
+    [19, "Marcus Webb", "Week 3 metrics snapshot", "Steady adoption, tickets at baseline."],
+    [21, "Dana Whitfield", "Re: phase 1 readout deck v2", "Second pass on the readout slides."],
+    [22, "Marcus Webb", "Phase 1 completion checklist", "Checklist at 9 of 11 items complete."],
+    [26, "Dana Whitfield", "Re: phase 1 sign-off", "Sign-off scheduled for the Jun 30 steering call."],
+    [29, "Marcus Webb", "Phase 1 closeout summary", "Final metrics and lessons-learned attached."],
+    [33, "Marcus Webb", "Re: Phase 2 site list draft", "Draft list of 11 Phase 2 sites for review."],
+    [36, "Dana Whitfield", "Phase 2 kickoff logistics", "Proposing dates for the Phase 2 kickoff."]
+  ]);
+
+  /* ---- Northwind / Clinical Data ---- */
+  addEvent({ lane: "northwind-clinical", type: "meeting", salience: "high", date: "2025-12-05",
+    title: "Clinical data kickoff",
+    attendees: ["Jim Perry", "Dr. Elena Marsh (Clinical)", "Tom Osei (Northwind Legal)"],
+    outcomes: ["Agreed on a Safe Harbor de-identification standard.", "Data use agreement to be drafted separately from the MSA."],
+    sourceLabel: "Granola transcript" });
+  addEvent({ lane: "northwind-clinical", type: "decision", salience: "high", date: "2026-02-18",
+    title: "Data safety review passed",
+    note: "Independent review confirmed the de-identification approach meets the Safe Harbor standard.",
+    sourceLabel: "email · m_2b91f · thread t_7710" });
+  emailBurst("northwind-clinical", "2026-01-05", ["t_7710", "t_7716"], [
+    [0, "Dr. Elena Marsh", "Re: data use agreement draft", "Comments on scope of permitted use."],
+    [4, "Tom Osei", "De-identification methodology attached", "Methodology memo for reviewer sign-off."],
+    [9, "Dr. Elena Marsh", "Re: safety review scope", "Confirming reviewer covers both sites."],
+    [13, "Riverbend IRB", "IRB correspondence forwarded", "FYI copy of IRB acknowledgment letter."],
+    [19, "Dr. Elena Marsh", "Re: data safety review findings", "Draft findings memo, minor edits needed."],
+    [24, "Tom Osei", "Data dictionary v2 attached", "Updated field-level dictionary."],
+    [30, "Dr. Elena Marsh", "Re: clinical data access request", "Access scoped to two named analysts."],
+    [37, "Tom Osei", "Audit log requirements", "Logging requirements for the pilot period."],
+    [43, "Dr. Elena Marsh", "Re: safety review sign-off", "Sign-off recorded ahead of Feb 18."]
+  ]);
+  addEvent({ lane: "northwind-clinical", type: "meeting", salience: "medium", date: "2026-06-17",
+    title: "Pilot data quality review",
+    attendees: ["Jim Perry", "Dr. Elena Marsh (Clinical)", "Marcus Webb (PM)"],
+    outcomes: ["First month of pilot data passed completeness checks.", "Two field-mapping fixes queued for the next sync."],
+    sourceLabel: "Granola transcript" });
+  emailBurst("northwind-clinical", "2026-06-05", ["t_7720"], [
+    [0, "Dr. Elena Marsh", "Pilot data extract — first pull", "First de-identified extract delivered."],
+    [5, "Data Team", "Re: field mapping question", "Two lab-result fields mapped incorrectly."],
+    [11, "Dr. Elena Marsh", "Re: completeness report", "98.6% completeness across required fields."],
+    [16, "Data Team", "Corrected extract attached", "Re-run with the mapping fixes applied."],
+    [24, "Dr. Elena Marsh", "Re: July data review agenda", "Proposed agenda for the next review."],
+    [31, "Data Team", "June extract delivered", "Second monthly extract, clean on first pass."]
+  ]);
+
+  /* ---- Northwind / Team ---- */
+  addEvent({ lane: "northwind-team", type: "meeting", salience: "medium", date: "2025-11-10",
+    title: "Account team staffing call",
+    attendees: ["Jim Perry", "Marcus Webb (PM)"],
+    outcomes: ["Assigned Marcus as delivery PM.", "Identified need for a clinical liaison role."],
+    sourceLabel: "Granola transcript" });
+  addEvent({ lane: "northwind-team", type: "milestone", salience: "medium", date: "2025-12-02",
+    title: "Team fully staffed",
+    note: "PM, clinical liaison, and support engineer roles filled.",
+    sourceLabel: "email · m_5c10a · thread t_4c19" });
+  emailBurst("northwind-team", "2025-11-12", ["t_4c30"], [
+    [0, "Marcus Webb", "Re: PM handoff notes", "Context dump ahead of taking over delivery."],
+    [5, "Ops", "Org chart attached", "Updated Northwind account team org chart."],
+    [11, "Marcus Webb", "Re: on-call rotation", "Draft rotation for pilot support."],
+    [16, "Support", "Support engineer intro", "Introducing the assigned support engineer."],
+    [21, "Marcus Webb", "Re: escalation path doc", "Finalized escalation tiers."],
+    [26, "Clinical Liaison", "Welcome note to new liaison", "Onboarding note and context links."]
+  ]);
+  emailBurst("northwind-team", "2026-06-10", ["t_4c31"], [
+    [0, "Marcus Webb", "Re: pilot on-call retro", "On-call load was light; rotation unchanged."],
+    [12, "Ops", "Q3 staffing confirmation", "Same team confirmed through Phase 2."],
+    [25, "Marcus Webb", "Re: Phase 2 trainer roster", "Two additional trainers requested for Phase 2."]
+  ]);
+
+  /* ---- Courier (flat lane) ---- */
+  addEvent({ lane: "courier", type: "init", salience: "high", date: "2025-09-02",
+    title: "Started Courier side project",
+    note: "First commit — JMAP client scaffolding and session discovery.",
+    sourceLabel: "git · courier@a1b2c3d" });
+  [
+    ["2025-09-20", "v0.1 — first triage pass", "Shipped rule-based inbox triage over JMAP."],
+    ["2025-10-18", "v0.2 — CalDAV read path", "Added calendar read via raw PROPFIND workaround."],
+    ["2025-12-04", "v0.3 — MCP server", "Exposed the tool surface over stdio for agent use."],
+    ["2026-01-22", "v0.4 — contacts + identities", "Added Contact reads and Identity-aware sending."],
+    ["2026-03-12", "v0.5 — free/busy + invites", "Working-hours-aware free/busy and iTIP invites."],
+    ["2026-05-04", "v0.6 — client library", "Added the sync Client for the 15-minute triage script."]
+  ].forEach(function (r) {
+    addEvent({ lane: "courier", type: "milestone", salience: "high", date: r[0], title: r[1], note: r[2],
+      sourceLabel: "CHANGELOG.md" });
+  });
+  addEvent({ lane: "courier", type: "milestone", salience: "high", date: "2026-06-12",
+    title: "v0.6.1 — patch release", note: "Fixed a free/busy day-boundary bug and a CalDAV parsing edge case.",
+    sourceLabel: "CHANGELOG.md" });
+  addEvent({ lane: "courier", type: "milestone", salience: "high", date: "2026-08-10",
+    title: "v0.7 — planned release", note: "Targeting expanded roadmap tooling.", sourceLabel: "docs/roadmap-planned.yaml" });
+  addEvent({ lane: "courier", type: "decision", salience: "medium", date: "2025-10-30",
+    title: "Adopted a YAML rules engine",
+    note: "Replaced hardcoded triage logic with default_rules.yaml plus user overrides.",
+    sourceLabel: "git · courier@d4e5f6a" });
+  addEvent({ lane: "courier", type: "decision", salience: "medium", date: "2026-02-05",
+    title: "CalDAV PROPFIND workaround",
+    note: "Bypassed a python-caldav principal-discovery bug with a raw PROPFIND.",
+    sourceLabel: "git · courier@7788cde" });
+  addEvent({ lane: "courier", type: "meeting", salience: "medium", date: "2026-06-22",
+    title: "Meridian mockup design review",
+    attendees: ["Jim Perry"],
+    outcomes: ["Confirmed two-axis zoom as the core mechanic to feel-test.", "Scoped a fake-data mockup instead of wiring real ingest."],
+    sourceLabel: "Granola transcript" });
+  emailBurst("courier", "2025-09-25", ["t_9001", "t_9004"], [
+    [0, "GitHub", "Re: ruff config bump", "Bumped line length and rule set."],
+    [12, "GitHub", "Issue: watermark edge case", "Edge case when inbox is empty on first run."],
+    [30, "GitHub", "Re: CHANGELOG for 0.3.0", "Drafting release notes."],
+    [55, "Dependabot", "Dependency update: httpx", "Routine minor version bump."],
+    [80, "GitHub", "Re: MCP tool naming", "Discussing a rename before it ships."],
+    [110, "CI", "Test flake in test_cal_v04", "Intermittent timezone-dependent failure."],
+    [140, "GitHub", "Re: roadmap sync cron", "Confirming the 15-minute launchd cadence."],
+    [175, "GitHub", "PR review: contacts read path", "Review comments on ContactCard parsing."],
+    [220, "GitHub", "Re: client.py event loop", "Discussing one loop per Client instance."],
+    [260, "GitHub", "Issue: free/busy day boundary", "Multi-day gap splitting edge case."],
+    [285, "GitHub", "Re: identity resolution", "Case-insensitive From matching agreed."],
+    [292, "GitHub", "PR review: Meridian mockup", "Early look at the topic × time mockup."]
+  ]);
+  emailBurst("courier", "2026-06-02", ["t_9010"], [
+    [0, "CI", "Nightly run green after loop fix", "Session-scoped loop fix landed."],
+    [8, "GitHub", "Issue: attendee parsing on folded lines", "ICS folding bug reproduced and fixed."],
+    [17, "GitHub", "Re: v0.6.1 release notes", "Draft notes for the patch release."],
+    [26, "Dependabot", "Dependency update: ruff", "Routine lint tool version bump."],
+    [33, "GitHub", "PR review: roadmap renderer tweak", "Small drift-check improvement."]
+  ]);
+
+  /* ---- Family & Travel (flat lane) ---- */
+  addEvent({ lane: "family", type: "init", salience: "high", date: "2025-10-01",
+    title: "Planning: Portugal anniversary trip",
+    note: "Kicked off planning a two-week anniversary trip.",
+    sourceLabel: "email · m_3a41c · thread t_9902" });
+  emailBurst("family", "2025-12-01", ["t_9902", "t_9910"], [
+    [0, "Kayak Alerts", "Flight options comparison", "Three itinerary options, Lisbon in/out."],
+    [4, "Airbnb", "Re: Lisbon Airbnb availability", "Host confirmed the dates are open."],
+    [8, "Allianz Travel", "Travel insurance quote", "Two-week coverage quote attached."],
+    [12, "Europcar", "Re: rental car Porto", "Confirmed a compact automatic for pickup."],
+    [15, "State Dept Reminder", "Passport renewal reminder", "Renewal not needed — valid through 2029."],
+    [18, "Jim (self-note)", "Itinerary draft v2 attached", "Lisbon 5 nights, Porto 4, Sintra day trip."]
+  ]);
+  addEvent({ lane: "family", type: "milestone", salience: "high", date: "2026-02-08",
+    title: "Trip: Portugal (Feb 8–22)",
+    note: "Two-week anniversary trip — Lisbon, Porto, and Sintra.",
+    sourceLabel: "calendar · c_2210f" });
+  emailBurst("family", "2026-02-09", ["t_9910"], [
+    [0, "Restaurant Booking", "Re: dinner reservation Porto", "Table for two confirmed, Thu 8pm."],
+    [4, "Airline", "Flight delay notice — return leg", "45-minute delay on the Lisbon–home leg."],
+    [7, "Jim (self-note)", "Photos from Sintra (shared album)", "Shared album link for the Sintra day trip."],
+    [12, "Europcar", "Re: rental car return confirmation", "No damage noted, deposit released."]
+  ]);
+  addEvent({ lane: "family", type: "milestone", salience: "high", date: "2026-06-20",
+    title: "Trip: Lake cabin week (Jun 20–28)",
+    note: "Family week at the Birch Hollow lake cabin.",
+    sourceLabel: "calendar · c_3341a" });
+  emailBurst("family", "2026-06-05", ["t_9920"], [
+    [0, "Birch Hollow Rentals", "Re: cabin booking confirmation", "Booking confirmed, gate code to follow."],
+    [4, "Birch Hollow Rentals", "Check-in instructions", "Gate code and boathouse key details."],
+    [8, "Marina Office", "Boat rental reservation", "Pontoon reserved for the Tuesday."],
+    [12, "Jim (self-note)", "Packing list", "Shared packing list for the cabin week."],
+    [16, "Birch Hollow Rentals", "Re: early check-in", "Early check-in approved for Saturday."],
+    [20, "Marina Office", "Re: boat rental receipt", "Receipt and safety briefing note."],
+    [24, "Birch Hollow Rentals", "Checkout reminder", "Checkout by 10am Sunday."]
+  ]);
+  addEvent({ lane: "family", type: "milestone", salience: "high", date: "2026-08-14",
+    title: "Flight to Portland — Reyes wedding",
+    note: "Long weekend for Maya Reyes's wedding.",
+    sourceLabel: "calendar · c_5590b" });
+  emailBurst("family", "2026-07-01", ["t_9931"], [
+    [1, "Maya Reyes", "Wedding invitation — save the details", "Ceremony details and hotel block info."],
+    [5, "Airline", "Flight confirmation — Portland", "Round trip booked for Aug 13–16."]
+  ]);
+  addEvent({ lane: "family", type: "milestone", salience: "high", date: "2026-10-16",
+    title: "Flight to Denver — visit family",
+    note: "Long weekend trip to see Jim's parents.",
+    sourceLabel: "calendar · c_5581d" });
+
+  /* ---- Finance & Legal (flat lane) ---- */
+  addEvent({ lane: "finance", type: "milestone", salience: "high", date: "2025-09-15",
+    title: "Q3 estimated taxes due", note: "Quarterly estimated payment filed.",
+    sourceLabel: "calendar · c_1004a" });
+  addEvent({ lane: "finance", type: "meeting", salience: "high", date: "2026-03-10",
+    title: "Estate planning meeting",
+    attendees: ["Jim Perry", "Renata Cole (Estate Attorney)"],
+    outcomes: ["Drafted a revocable trust structure.", "Beneficiary designations to be updated on all accounts."],
+    sourceLabel: "Granola transcript" });
+  addEvent({ lane: "finance", type: "milestone", salience: "high", date: "2026-04-15",
+    title: "2025 tax filing deadline",
+    note: "Filed jointly; refund applied to 2026 estimated taxes.",
+    sourceLabel: "email · m_7712c · thread t_3391" });
+  addEvent({ lane: "finance", type: "decision", salience: "high", date: "2026-05-01",
+    title: "Trust documents finalized",
+    note: "Revocable living trust signed and funded.",
+    sourceLabel: "email · m_6f21d · thread t_3390" });
+  addEvent({ lane: "finance", type: "milestone", salience: "high", date: "2026-06-15",
+    title: "Q2 estimated taxes due", note: "Quarterly estimated payment filed.",
+    sourceLabel: "calendar · c_1004c" });
+  addEvent({ lane: "finance", type: "meeting", salience: "medium", date: "2026-06-16",
+    title: "Estate plan annual review",
+    attendees: ["Jim Perry", "Renata Cole (Estate Attorney)"],
+    outcomes: ["Trust funding confirmed complete.", "Healthcare directive to be refreshed this fall."],
+    sourceLabel: "Granola transcript" });
+  emailBurst("finance", "2026-06-08", ["t_3395"], [
+    [0, "Bank", "Q2 payment confirmation", "EFTPS payment scheduled for Jun 15."],
+    [9, "Renata Cole", "Re: annual review agenda", "Agenda ahead of the Jun 16 review."],
+    [21, "Renata Cole", "Annual review summary", "Summary letter and action items."],
+    [27, "CPA Office", "Mid-year projection worksheet", "Updated projection with Q2 actuals."]
+  ]);
+  addEvent({ lane: "finance", type: "milestone", salience: "high", date: "2026-09-15",
+    title: "Q3 2026 estimated taxes due", note: "Quarterly estimated payment scheduled.",
+    sourceLabel: "calendar · c_1004b" });
+  emailBurst("finance", "2026-01-10", ["t_3390", "t_3391"], [
+    [0, "Fidelity", "Re: 1099 forms attached", "Consolidated 1099 for the brokerage account."],
+    [6, "Payroll", "W-2 upload confirmation", "W-2 available in the payroll portal."],
+    [14, "Renata Cole", "Re: trust funding checklist", "Two accounts still need re-titling."],
+    [22, "County Assessor", "Property tax statement", "Annual statement, due date unchanged."],
+    [31, "Fidelity", "Re: beneficiary form — 401k", "Confirming the updated beneficiary form."],
+    [45, "CPA Office", "CPA engagement letter", "Signed engagement letter for this tax year."],
+    [58, "Jim (self-note)", "Re: estimated tax worksheet", "Q2 worksheet updated with new income estimate."],
+    [70, "Bank", "Safety deposit box inventory", "Updated inventory after adding trust documents."]
+  ]);
+
+  /* ---- Health (flat lane) ---- */
+  addEvent({ lane: "health", type: "meeting", salience: "medium", date: "2025-11-12",
+    title: "Annual physical",
+    attendees: ["Jim Perry", "Dr. Anika Sood"],
+    outcomes: ["Bloodwork ordered — routine panel.", "Cleared for travel ahead of the Portugal trip."],
+    sourceLabel: "calendar invite" });
+  addEvent({ lane: "health", type: "meeting", salience: "medium", date: "2026-02-20",
+    title: "Dermatology follow-up",
+    attendees: ["Jim Perry", "Dr. Priya Anand"],
+    outcomes: ["Mole biopsy came back benign.", "Next screening in 12 months."],
+    sourceLabel: "calendar invite" });
+  addEvent({ lane: "health", type: "meeting", salience: "medium", date: "2026-05-06",
+    title: "Dental cleaning",
+    attendees: ["Jim Perry", "Dr. Wallace, DDS"],
+    outcomes: ["No cavities.", "Recommended a nightguard for grinding."],
+    sourceLabel: "calendar invite" });
+  addEvent({ lane: "health", type: "meeting", salience: "medium", date: "2026-06-24",
+    title: "Eye exam",
+    attendees: ["Jim Perry", "Dr. Naomi Feld, OD"],
+    outcomes: ["Prescription unchanged.", "Ordered replacement lenses."],
+    sourceLabel: "calendar invite" });
+  emailBurst("health", "2026-06-12", ["t_6605"], [
+    [0, "Optometry Office", "Appointment confirmation — eye exam", "Confirming Jun 24 at 2:30pm."],
+    [14, "Optometry Office", "Re: lens order update", "Lenses arriving in 7–10 days."],
+    [22, "Pharmacy", "Prescription refill ready", "Refill ready for pickup."]
+  ]);
+  addEvent({ lane: "health", type: "meeting", salience: "medium", date: "2026-09-24",
+    title: "Dermatology follow-up",
+    attendees: ["Jim Perry", "Dr. Priya Anand"],
+    outcomes: ["Planned: annual mole check."],
+    sourceLabel: "calendar invite" });
+  emailBurst("health", "2025-11-14", ["t_6601"], [
+    [0, "Quest Diagnostics", "Lab results available", "Routine bloodwork results posted to the portal."],
+    [70, "Pharmacy", "Re: prescription refill", "Refill ready for pickup."],
+    [95, "Dental Office", "Appointment reminder — dental", "Reminder for the May 6 cleaning."],
+    [130, "Insurance", "Insurance claim processed", "Dermatology visit claim processed, no balance due."],
+    [150, "Dr. Sood's Office", "Re: referral to specialist", "Referral sent for routine follow-up."]
+  ]);
+
+  /* ---- Activity spans (precomputed density bands) ---- */
+  var SPANS = [
+    { lane: "northwind-contract", start: "2025-11-01", end: "2026-01-16", label: "Contract negotiation" },
+    { lane: "northwind-rollout", start: "2026-03-01", end: "2026-05-26", label: "Rollout planning" },
+    { lane: "northwind-rollout", start: "2026-06-01", end: "2026-06-30", label: "Pilot go-live support" },
+    { lane: "northwind-clinical", start: "2026-01-05", end: "2026-02-18", label: "Clinical data review" },
+    { lane: "family", start: "2025-12-01", end: "2025-12-20", label: "Trip booking flurry" },
+    { lane: "family", start: "2026-02-08", end: "2026-02-22", label: "Portugal trip" },
+    { lane: "family", start: "2026-06-20", end: "2026-06-28", label: "Lake cabin week" }
+  ].map(function (s) { return { lane: s.lane, start: parseISO(s.start), end: parseISO(s.end), label: s.label }; });
+
+  /* =====================================================================
+     2. STATE
+  ===================================================================== */
+  var state = {
+    pxPerDay: LEVELS.month.px,
+    viewStartPx: 0, // world px (days*pxPerDay) at the left edge of the canvas
+    topicLevel: 2, // 0 Everything · 1 Groups · 2 Topics · 3 Subtopics
+    overrides: { northwind: true }, // per-lane chevron overrides on top of the ladder level
+    focus: null
+  };
+
+  /* search-lens state */
+  var lens = { active: false, spec: null, prev: null, relevant: new Set(), pinEvents: [], lanes: [] };
+  var lensRowSet = null; // visible row keys that carry lens relevance (for sidebar dim)
+
+  /* =====================================================================
+     3. DOM REFS
+  ===================================================================== */
+  var el = {
+    sidebarBody: document.getElementById("sidebarBody"),
+    sidebar: document.getElementById("sidebar"),
+    sidebarScroll: document.getElementById("sidebarScroll"),
+    topicOut: document.getElementById("topicOut"),
+    topicIn: document.getElementById("topicIn"),
+    topicLabel: document.getElementById("topicLabel"),
+    searchInput: document.getElementById("searchInput"),
+    searchClear: document.getElementById("searchClear"),
+    searchHint: document.getElementById("searchHint"),
+    lensCard: document.getElementById("lensCard"),
+    lensRail: document.getElementById("lensRail"),
+    edgeChips: document.getElementById("edgeChips"),
+    canvasWrap: document.getElementById("canvasWrap"),
+    svg: document.getElementById("svg"),
+    tooltip: document.getElementById("tooltip"),
+    popover: document.getElementById("popover"),
+    popoverBackdrop: document.getElementById("popoverBackdrop"),
+    legendWrap: document.getElementById("legendWrap"),
+    legendBtn: document.getElementById("legendBtn"),
+    legendPop: document.getElementById("legendPop"),
+    zoomOut: document.getElementById("zoomOut"),
+    zoomIn: document.getElementById("zoomIn"),
+    zoomLabel: document.getElementById("zoomLabel"),
+    crumb: document.getElementById("crumb")
+  };
+
+  var SVGNS = "http://www.w3.org/2000/svg";
+  function svgEl(tag, attrs) {
+    var e = document.createElementNS(SVGNS, tag);
+    if (attrs) { for (var k in attrs) { e.setAttribute(k, attrs[k]); } }
+    return e;
+  }
+
+  /* =====================================================================
+     4. GLYPH GEOMETRY
+  ===================================================================== */
+  function starPoints(rOuter, rInner) {
+    var pts = [];
+    for (var i = 0; i < 10; i++) {
+      var r = i % 2 === 0 ? rOuter : rInner;
+      var angle = -Math.PI / 2 + i * Math.PI / 5;
+      pts.push((r * Math.cos(angle)).toFixed(2) + "," + (r * Math.sin(angle)).toFixed(2));
+    }
+    return pts.join(" ");
+  }
+  var GLYPH = {
+    init:     { shape: "polygon", points: "0,-7 7,0 0,7 -7,0", label: "Topic initiation", legend: "◆" },
+    decision: { shape: "polygon", points: starPoints(7.2, 3), label: "Decision", legend: "★" },
+    meeting:  { shape: "polygon", points: "0,-6.5 6.5,5.5 -6.5,5.5", label: "Meeting", legend: "▲" },
+    milestone:{ shape: "polygon", points: "0,-7 6,-2 3.7,7 -3.7,7 -6,-2", label: "Milestone / deadline", legend: "⚑" },
+    email:    { shape: "circle", r: 4, label: "Email", legend: "●" }
+  };
+
+  /* =====================================================================
+     5. LAYOUT — visible rows (topic zoom: expand/collapse + focus)
+  ===================================================================== */
+  function hasOverride(id) { return Object.prototype.hasOwnProperty.call(state.overrides, id); }
+  function isExpanded(id) {
+    if (state.focus === id) return true;
+    if (hasOverride(id)) return state.overrides[id];
+    return DEPTH_OF[id] < state.topicLevel; // ladder default
+  }
+
+  /* Group nodes expanded BY THE LADDER are replaced by their children (a true
+     merge/split zoom); a group expanded via an explicit chevron override keeps
+     its row with children indented, so the chevron can collapse it again. */
+  function visibleRows() {
+    var rows = [];
+    function walk(node, depth, forceRow) {
+      var exp = isExpanded(node.id);
+      var replaced = node.group && exp && !hasOverride(node.id) && node.id !== state.focus && !forceRow;
+      if (replaced) {
+        (node.children || []).forEach(function (c) { walk(c, depth, false); });
+        return;
+      }
+      rows.push({ node: node, depth: depth });
+      if (exp && node.children && node.children.length) {
+        node.children.forEach(function (c) { walk(c, depth + 1, false); });
+      }
+    }
+    if (state.focus && NODE_BY_ID[state.focus]) walk(NODE_BY_ID[state.focus], 0, true);
+    else walk(ROOT, 0, false);
+    return rows;
+  }
+
+  function layout(rows) {
+    return rows.map(function (r, i) {
+      return { key: r.node.id, node: r.node, depth: r.depth, y: TOP_PAD + i * ROW_H, h: ROW_H, opacity: 1 };
+    });
+  }
+
+  /* which currently-visible row "owns" a given lane id (rollup on collapse) */
+  function ownerRowId(laneId, visibleIdSet) {
+    var cur = laneId;
+    var guard = 0;
+    while (cur && guard++ < 8) {
+      if (visibleIdSet.has(cur)) return cur;
+      cur = PARENT_OF[cur];
+    }
+    return null;
+  }
+
+  function countForNode(nodeId) {
+    // count of events belonging to this node and all its descendants
+    var set = {};
+    (LANES_UNDER[nodeId] || [nodeId]).forEach(function (id) { set[id] = true; });
+    var n = 0;
+    for (var i = 0; i < EVENTS.length; i++) { if (set[EVENTS[i].lane]) n++; }
+    return n;
+  }
+
+  /* =====================================================================
+     6. SIDEBAR RENDER (keyed, CSS-transitioned)
+  ===================================================================== */
+  var sidebarNodes = {}; // key -> DOM row element
+
+  function renderSidebar(rows) {
+    var seen = {};
+    rows.forEach(function (row) {
+      seen[row.key] = true;
+      var node = row.node;
+      var hasChildren = !!(node.children && node.children.length);
+      var el_ = sidebarNodes[row.key];
+      if (!el_) {
+        el_ = document.createElement("div");
+        el_.className = "lane-row";
+        el_.dataset.laneId = row.key;
+        el_.style.top = row.y + "px";
+
+        if (hasChildren) {
+          var chev = document.createElement("button");
+          chev.type = "button";
+          chev.className = "chevron";
+          chev.setAttribute("aria-label", "Expand or collapse " + node.name);
+          chev.textContent = "›";
+          chev.addEventListener("click", function (e) {
+            e.stopPropagation();
+            toggleExpand(node.id);
+          });
+          el_.appendChild(chev);
+        } else {
+          var spacer = document.createElement("span");
+          spacer.className = "chevron-spacer";
+          el_.appendChild(spacer);
+        }
+
+        var swatch = document.createElement("span");
+        swatch.className = "swatch";
+        swatch.style.background = colorVar(row.key);
+        el_.appendChild(swatch);
+
+        var nameBtn = document.createElement("button");
+        nameBtn.type = "button";
+        nameBtn.className = "lane-name";
+        nameBtn.textContent = node.name;
+        nameBtn.addEventListener("click", function (e) {
+          e.stopPropagation();
+          setFocus(node.id);
+        });
+        el_.appendChild(nameBtn);
+
+        var count = document.createElement("span");
+        count.className = "lane-count";
+        el_.appendChild(count);
+
+        el_.addEventListener("mouseenter", function () { setHoverRow(row.key); });
+        el_.addEventListener("mouseleave", function () { setHoverRow(null); });
+
+        el.sidebarBody.appendChild(el_);
+        sidebarNodes[row.key] = el_;
+      }
+      if (row.depth > 0) { el_.classList.add("is-child"); } else { el_.classList.remove("is-child"); }
+      el_.style.paddingLeft = (10 + row.depth * 16) + "px";
+      el_.style.top = (row.y - TOP_PAD) + "px";
+      el_.style.opacity = row.opacity;
+      el_.classList.toggle("is-dim", !!(lensRowSet && !lensRowSet.has(row.key)));
+      var chevBtn = el_.querySelector(".chevron");
+      if (chevBtn) { chevBtn.classList.toggle("is-open", isExpanded(node.id)); }
+      var countEl = el_.querySelector(".lane-count");
+      if (countEl) { countEl.textContent = countForNode(row.key); }
+    });
+    Object.keys(sidebarNodes).forEach(function (key) {
+      if (!seen[key]) {
+        var node = sidebarNodes[key];
+        node.remove();
+        delete sidebarNodes[key];
+      }
+    });
+    el.sidebarBody.style.height = (rows.length * ROW_H) + "px";
+  }
+
+  /* =====================================================================
+     7. HOVER — shared row highlight between sidebar + canvas
+  ===================================================================== */
+  var currentRowsMap = {}; // key -> {y,h}
+  var hoveredRow = null;
+
+  function setHoverRow(key) {
+    hoveredRow = key;
+    Object.keys(sidebarNodes).forEach(function (k) {
+      sidebarNodes[k].classList.toggle("is-hover", k === key);
+    });
+    var rect = el.svg.querySelector("#rowHoverRect");
+    if (rect) {
+      if (key && currentRowsMap[key]) {
+        rect.setAttribute("y", currentRowsMap[key].y + 1);
+        rect.setAttribute("height", currentRowsMap[key].h - 2);
+        rect.setAttribute("opacity", "1");
+      } else {
+        rect.setAttribute("opacity", "0");
+      }
+    }
+  }
+
+  /* =====================================================================
+     8. TIME SCALE HELPERS
+  ===================================================================== */
+  function xForDate(date) { return daysWorld(date) * state.pxPerDay - state.viewStartPx; }
+  function dateForX(x) { return new Date((x + state.viewStartPx) / state.pxPerDay * DAY_MS); }
+
+  function mondayOnOrAfter(date) {
+    var dt = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+    var day = dt.getDay();
+    var diff = day === 0 ? 1 : (day === 1 ? 0 : 8 - day);
+    dt.setDate(dt.getDate() + diff);
+    return dt;
+  }
+
+  function ticksForLevel(level, startDate, endDate) {
+    var major = [], minor = [];
+    if (level === "year") {
+      var y0 = startDate.getFullYear();
+      for (var y = y0; y <= endDate.getFullYear() + 1; y++) { major.push({ date: new Date(y, 0, 1), label: String(y) }); }
+      var qd = new Date(y0, 0, 1);
+      while (qd <= endDate) {
+        [0, 3, 6, 9].forEach(function (m) { minor.push({ date: new Date(qd.getFullYear(), m, 1) }); });
+        qd = new Date(qd.getFullYear() + 1, 0, 1);
+      }
+    } else if (level === "quarter") {
+      var qStart = new Date(startDate.getFullYear(), Math.floor(startDate.getMonth() / 3) * 3, 1);
+      var guardQ = 0;
+      while (qStart <= endDate && guardQ++ < 60) {
+        var q = Math.floor(qStart.getMonth() / 3) + 1;
+        major.push({ date: new Date(qStart), label: "Q" + q + " " + qStart.getFullYear() });
+        qStart = new Date(qStart.getFullYear(), qStart.getMonth() + 3, 1);
+      }
+      var mStart = new Date(startDate.getFullYear(), startDate.getMonth(), 1);
+      var guardM = 0;
+      while (mStart <= endDate && guardM++ < 200) { minor.push({ date: new Date(mStart) }); mStart = new Date(mStart.getFullYear(), mStart.getMonth() + 1, 1); }
+    } else if (level === "month") {
+      var mo = new Date(startDate.getFullYear(), startDate.getMonth(), 1);
+      var lastYear = null;
+      var guardMo = 0;
+      while (mo <= endDate && guardMo++ < 200) {
+        var label = mo.getFullYear() !== lastYear ? MONTH_ABBR[mo.getMonth()] + " " + mo.getFullYear() : MONTH_ABBR[mo.getMonth()];
+        major.push({ date: new Date(mo), label: label });
+        lastYear = mo.getFullYear();
+        mo = new Date(mo.getFullYear(), mo.getMonth() + 1, 1);
+      }
+      var w = mondayOnOrAfter(startDate);
+      var guardW = 0;
+      while (w <= endDate && guardW++ < 900) { minor.push({ date: new Date(w) }); w.setDate(w.getDate() + 7); }
+    } else {
+      var wk = mondayOnOrAfter(startDate);
+      var guardWk = 0;
+      while (wk <= endDate && guardWk++ < 900) { major.push({ date: new Date(wk), label: fmtDateShort(wk) }); wk = new Date(wk.getFullYear(), wk.getMonth(), wk.getDate() + 7); }
+      var dd = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate());
+      var guardD = 0;
+      while (dd <= endDate && guardD++ < 3000) { minor.push({ date: new Date(dd) }); dd.setDate(dd.getDate() + 1); }
+    }
+    return { major: major, minor: minor };
+  }
+
+  function salienceVisible(ev, level) {
+    if (ev.salience === "high") return true;
+    if (ev.salience === "medium") return level === "month" || level === "week";
+    return level === "week";
+  }
+
+  /* =====================================================================
+     9. CANVAS RENDER
+  ===================================================================== */
+  var lastRows = null; // last row layout used, for hover math etc.
+
+  function ensureStaticStructure() {
+    if (el.svg.dataset.built) return;
+    el.svg.dataset.built = "1";
+    el.svg.appendChild(svgEl("g", { id: "gWeekend" }));
+    el.svg.appendChild(svgEl("g", { id: "gGrid" }));
+    var hoverRect = svgEl("rect", { id: "rowHoverRect", x: 0, width: "100%", fill: "var(--hover-wash)", opacity: "0" });
+    el.svg.appendChild(hoverRect);
+    el.svg.appendChild(svgEl("g", { id: "gSpans" }));
+    el.svg.appendChild(svgEl("g", { id: "gHeat" }));
+    el.svg.appendChild(svgEl("g", { id: "gRowDividers" }));
+    el.svg.appendChild(svgEl("g", { id: "gAxis" }));
+    el.svg.appendChild(svgEl("g", { id: "gGlyphs" }));
+    el.svg.appendChild(svgEl("g", { id: "gPlayhead" }));
+    el.svg.appendChild(svgEl("g", { id: "gPins" }));
+  }
+
+  function clearGroup(id) {
+    var g = el.svg.querySelector("#" + id);
+    while (g.firstChild) g.removeChild(g.firstChild);
+    return g;
+  }
+
+  function renderCanvas(rows) {
+    ensureStaticStructure();
+    lastRows = rows;
+    currentRowsMap = {};
+    rows.forEach(function (r) { currentRowsMap[r.key] = { y: r.y, h: r.h }; });
+
+    var rect = el.canvasWrap.getBoundingClientRect();
+    var W = Math.max(120, rect.width);
+    var contentH = Math.max(TOP_PAD + rows.length * ROW_H, rect.height);
+    el.svg.setAttribute("width", W);
+    el.svg.setAttribute("height", contentH);
+    el.svg.setAttribute("viewBox", "0 0 " + W + " " + contentH);
+
+    var hoverRect = el.svg.querySelector("#rowHoverRect");
+    hoverRect.setAttribute("width", W);
+
+    var level = levelFromPx(state.pxPerDay);
+    var startDate = dateForX(0);
+    var endDate = dateForX(W);
+    var marginDays = 3;
+    startDate = new Date(startDate.getTime() - marginDays * DAY_MS);
+    endDate = new Date(endDate.getTime() + marginDays * DAY_MS);
+
+    /* weekend shading, week level only */
+    var gW = clearGroup("gWeekend");
+    if (level === "week") {
+      var dd = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate());
+      var guard = 0;
+      while (dd <= endDate && guard++ < 3000) {
+        if (dd.getDay() === 0 || dd.getDay() === 6) {
+          var x0 = xForDate(dd);
+          gW.appendChild(svgEl("rect", { x: x0, y: 0, width: state.pxPerDay, height: contentH, fill: "var(--hover-wash)" }));
+        }
+        dd.setDate(dd.getDate() + 1);
+      }
+    }
+
+    /* gridlines + axis ticks */
+    var ticks = ticksForLevel(level, startDate, endDate);
+    var gGrid = clearGroup("gGrid");
+    ticks.minor.forEach(function (t) {
+      var x = xForDate(t.date);
+      gGrid.appendChild(svgEl("line", { x1: x, x2: x, y1: 0, y2: contentH, stroke: "var(--grid-line)", "stroke-width": 1, opacity: 0.55 }));
+    });
+    ticks.major.forEach(function (t) {
+      var x = xForDate(t.date);
+      gGrid.appendChild(svgEl("line", { x1: x, x2: x, y1: 0, y2: contentH, stroke: "var(--grid-line)", "stroke-width": 1 }));
+    });
+
+    var gAxis = clearGroup("gAxis");
+    gAxis.appendChild(svgEl("rect", { x: 0, y: 0, width: W, height: 22, fill: "var(--surface-panel)", opacity: 0.001 }));
+    ticks.major.forEach(function (t) {
+      var x = xForDate(t.date);
+      if (x < -40 || x > W + 40) return;
+      var txt = svgEl("text", { x: x + 6, y: 14, fill: "var(--ink-muted)", "font-size": 10.5, "font-weight": 600 });
+      txt.textContent = t.label;
+      gAxis.appendChild(txt);
+    });
+
+    /* row dividers (subtle hairline between lane rows) */
+    var gDiv = clearGroup("gRowDividers");
+    rows.forEach(function (r) {
+      gDiv.appendChild(svgEl("line", { x1: 0, x2: W, y1: r.y + r.h, y2: r.y + r.h, stroke: "var(--border-hair)", "stroke-width": 1 }));
+    });
+
+    var visibleIdSet = new Set(rows.map(function (r) { return r.key; }));
+
+    /* activity spans (rolled up to owning row) */
+    var gSpans = clearGroup("gSpans");
+    gSpans.setAttribute("opacity", lens.active ? 0.3 : 1);
+    SPANS.forEach(function (s) {
+      var owner = ownerRowId(s.lane, visibleIdSet);
+      if (!owner || !currentRowsMap[owner]) return;
+      var rowGeo = currentRowsMap[owner];
+      var x1 = xForDate(s.start), x2 = xForDate(s.end);
+      if (x2 < -20 || x1 > W + 20) return;
+      var rectEl = svgEl("rect", {
+        x: x1, y: rowGeo.y + 4, width: Math.max(2, x2 - x1), height: rowGeo.h - 8,
+        rx: 5, fill: colorVar(s.lane), "fill-opacity": "var(--span-alpha)"
+      });
+      var titleEl = svgEl("title");
+      titleEl.textContent = s.label + " — " + fmtDateShort(s.start) + "–" + fmtDateShort(s.end);
+      rectEl.appendChild(titleEl);
+      gSpans.appendChild(rectEl);
+    });
+
+    /* now playhead */
+    var gPlay = clearGroup("gPlayhead");
+    var nowX = xForDate(TODAY);
+    if (nowX > -20 && nowX < W + 20) {
+      gPlay.appendChild(svgEl("line", { x1: nowX, x2: nowX, y1: 0, y2: contentH, stroke: "var(--now-accent)", "stroke-width": 2 }));
+      var tagW = 38;
+      gPlay.appendChild(svgEl("rect", { x: nowX - tagW / 2, y: 2, width: tagW, height: 15, rx: 4, fill: "var(--now-accent)" }));
+      var tagText = svgEl("text", { x: nowX, y: 13, fill: "#ffffff", "font-size": 10, "font-weight": 700, "text-anchor": "middle" });
+      tagText.textContent = "Now";
+      gPlay.appendChild(tagText);
+    }
+
+    /* glyphs */
+    var gGlyphs = clearGroup("gGlyphs");
+    EVENTS.forEach(function (ev) {
+      if (!salienceVisible(ev, level)) return;
+      // at L0 (Everything) only the very highest-salience markers survive the merge
+      if (state.topicLevel === 0 && !state.focus && ev.salience !== "high") return;
+      var owner = ownerRowId(ev.lane, visibleIdSet);
+      if (!owner || !currentRowsMap[owner]) return;
+      var x = xForDate(ev.dateObj);
+      if (x < -20 || x > W + 20) return;
+      var rowGeo = currentRowsMap[owner];
+      var isEmail = ev.type === "email";
+      var baseY = isEmail ? rowGeo.y + rowGeo.h * 0.72 : rowGeo.y + rowGeo.h * 0.4;
+      if (isEmail) {
+        var jitter = ((parseInt(hash5(ev.id), 16) % 9) - 4) * 1.6;
+        baseY = clamp(baseY + jitter, rowGeo.y + rowGeo.h * 0.55, rowGeo.y + rowGeo.h - 5);
+      }
+      var color = colorVar(ev.lane);
+      var g = svgEl("g", {
+        class: "glyph", transform: "translate(" + x.toFixed(1) + "," + baseY.toFixed(1) + ")",
+        tabindex: "0", role: "button", "data-event-id": ev.id, "aria-label": ev.title
+      });
+      if (lens.active) g.setAttribute("opacity", lens.relevant.has(ev.id) ? 1 : 0.18);
+
+      var hit = svgEl("circle", { r: 12, fill: "transparent", class: "hit" });
+      g.appendChild(hit);
+
+      var spec = GLYPH[ev.type];
+      var ringR = isEmail ? 6 : 9.5;
+      var ring = svgEl("circle", { r: ringR, fill: "var(--surface-panel)" });
+      g.appendChild(ring);
+
+      var shape;
+      if (spec.shape === "circle") {
+        shape = svgEl("circle", { r: spec.r });
+      } else {
+        shape = svgEl("polygon", { points: spec.points });
+      }
+      if (ev.future) {
+        shape.setAttribute("fill", "none");
+        shape.setAttribute("stroke", color);
+        shape.setAttribute("stroke-width", isEmail ? 1.3 : 1.6);
+        shape.setAttribute("stroke-dasharray", isEmail ? "1.4,1.4" : "2,1.6");
+      } else {
+        shape.setAttribute("fill", color);
+      }
+      g.appendChild(shape);
+      gGlyphs.appendChild(g);
+    });
+
+    renderLensLayers(visibleIdSet, W);
+  }
+
+  /* lens heat bands + numbered pins + off-viewport edge chips */
+  function renderLensLayers(visibleIdSet, W) {
+    var gHeat = clearGroup("gHeat");
+    var gPins = clearGroup("gPins");
+    updateEdgeChips(W);
+    if (!lens.active || !lens.spec) return;
+
+    (lens.spec.heat || []).forEach(function (seg) {
+      var owner = ownerRowId(seg.lane, visibleIdSet);
+      if (!owner || !currentRowsMap[owner]) return;
+      var rg = currentRowsMap[owner];
+      var x1 = xForDate(seg.startD), x2 = xForDate(seg.endD);
+      if (x2 < -20 || x1 > W + 20) return;
+      gHeat.appendChild(svgEl("rect", {
+        x: x1, y: rg.y + 2, width: Math.max(2, x2 - x1), height: rg.h - 4,
+        rx: 4, fill: colorVar(seg.lane), "fill-opacity": (0.08 + 0.3 * seg.intensity).toFixed(3)
+      }));
+    });
+
+    lens.pinEvents.forEach(function (ev, i) {
+      var owner = ownerRowId(ev.lane, visibleIdSet);
+      if (!owner || !currentRowsMap[owner]) return;
+      var rg = currentRowsMap[owner];
+      var x = xForDate(ev.dateObj);
+      if (x < -30 || x > W + 30) return;
+      var gy = ev.type === "email" ? rg.y + rg.h * 0.72 : rg.y + rg.h * 0.4;
+
+      if (lens.spec.ring === i + 1) {
+        var ring = svgEl("circle", { cx: x, cy: gy, r: 12, fill: "none", stroke: colorVar(ev.lane), "stroke-width": 2 });
+        if (!REDUCED_MOTION) {
+          ring.appendChild(svgEl("animate", { attributeName: "r", values: "10;17;10", dur: "1.8s", repeatCount: "indefinite" }));
+          ring.appendChild(svgEl("animate", { attributeName: "opacity", values: "1;0.25;1", dur: "1.8s", repeatCount: "indefinite" }));
+        }
+        gPins.appendChild(ring);
+      }
+
+      var g = svgEl("g", {
+        class: "glyph lens-pin", transform: "translate(" + x.toFixed(1) + "," + (rg.y + 10).toFixed(1) + ")",
+        tabindex: "0", role: "button", "data-event-id": ev.id,
+        "aria-label": "Result " + (i + 1) + ": " + ev.title
+      });
+      g.appendChild(svgEl("line", { x1: 4, y1: 6, x2: 0, y2: (gy - rg.y - 10).toFixed(1), stroke: "var(--ink-muted)", "stroke-width": 1 }));
+      g.appendChild(svgEl("circle", { cx: 10, cy: 0, r: 8.5, fill: "var(--ink-primary)", stroke: "var(--surface-panel)", "stroke-width": 2 }));
+      var num = svgEl("text", { x: 10, y: 3.5, "text-anchor": "middle", "font-size": 10, "font-weight": 700, fill: "var(--surface-panel)" });
+      num.textContent = String(i + 1);
+      g.appendChild(num);
+      gPins.appendChild(g);
+    });
+  }
+
+  /* when a bimodal query's cluster sits off-viewport, point at it from the edge */
+  function updateEdgeChips(W) {
+    el.edgeChips.textContent = "";
+    if (!lens.active || !lens.spec || !lens.spec.clusters) return;
+    var sideCount = { left: 0, right: 0 };
+    lens.spec.clusters.forEach(function (c) {
+      var x1 = xForDate(c.startD), x2 = xForDate(c.endD);
+      var side = null;
+      if (x2 < 0) side = "left";
+      else if (x1 > W) side = "right";
+      if (!side) return;
+      var chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "edge-chip " + side;
+      chip.style.top = "calc(46% + " + (sideCount[side] * 36) + "px)"; // stagger same-side chips
+      sideCount[side]++;
+      chip.textContent = side === "left" ? "◀ " + c.label : c.label + " ▶";
+      chip.addEventListener("click", function () {
+        var centerDays = (daysWorld(c.startD) + daysWorld(c.endD)) / 2;
+        flyTo(LEVELS.month.px, centerDays, 600);
+      });
+      el.edgeChips.appendChild(chip);
+    });
+  }
+
+  /* =====================================================================
+     10. FULL RENDER (glue)
+  ===================================================================== */
+  var renderQueued = false;
+  function scheduleRender() {
+    if (renderQueued) return;
+    renderQueued = true;
+    requestAnimationFrame(function () {
+      renderQueued = false;
+      renderNow();
+    });
+  }
+  function updateLensRows(rows) {
+    lensRowSet = null;
+    if (!lens.active || !lens.spec) return;
+    var vis = new Set(rows.map(function (r) { return r.key; }));
+    lensRowSet = new Set();
+    lens.lanes.forEach(function (l) {
+      var o = ownerRowId(l, vis);
+      if (o) lensRowSet.add(o);
+    });
+  }
+
+  function renderNow() {
+    var rows = layout(visibleRows());
+    updateLensRows(rows);
+    renderSidebar(rows);
+    renderCanvas(rows);
+    updateZoomChrome();
+  }
+
+  function updateZoomChrome() {
+    var level = levelFromPx(state.pxPerDay);
+    var topicName = TOPIC_LEVELS[state.topicLevel].label;
+    el.zoomLabel.textContent = LEVELS[level].label + " · " + topicName;
+    el.topicLabel.textContent = topicName;
+    el.topicOut.disabled = state.topicLevel <= 0 && !state.focus;
+    el.topicIn.disabled = state.topicLevel >= TOPIC_LEVELS.length - 1;
+    var idx = LEVEL_ORDER.indexOf(level);
+    el.zoomOut.disabled = idx <= 0 && state.pxPerDay <= LEVELS.year.px * 0.65;
+    el.zoomIn.disabled = idx >= LEVEL_ORDER.length - 1 && state.pxPerDay >= LEVELS.week.px * 2.2;
+    el.crumb.hidden = !state.focus;
+  }
+
+  /* =====================================================================
+     11. TOPIC ZOOM — expand/collapse with animated row transition
+  ===================================================================== */
+  var animRAF = null;
+  function animateToggle(beforeRows, afterRows) {
+    if (animRAF) cancelAnimationFrame(animRAF);
+    var beforeMap = {}; beforeRows.forEach(function (r) { beforeMap[r.key] = r; });
+    var afterMap = {}; afterRows.forEach(function (r) { afterMap[r.key] = r; });
+    var keys = {};
+    beforeRows.forEach(function (r) { keys[r.key] = true; });
+    afterRows.forEach(function (r) { keys[r.key] = true; });
+
+    var parentYBefore = 0, parentYAfter = 0;
+    // fallback anchor for rows only present on one side: nearest neighbor's y
+    var duration = 220;
+    var start = null;
+    function frame(ts) {
+      if (start === null) start = ts;
+      var t = clamp((ts - start) / duration, 0, 1);
+      var e = easeOutCubic(t);
+      var union = Object.keys(keys).map(function (key) {
+        var b = beforeMap[key], a = afterMap[key];
+        var node = (a || b).node, depth = (a || b).depth;
+        var y, opacity;
+        if (a && b) { y = lerp(b.y, a.y, e); opacity = 1; }
+        else if (a && !b) { y = a.y; opacity = e; }
+        else { y = b.y; opacity = 1 - e; }
+        return { key: key, node: node, depth: depth, y: y, h: ROW_H, opacity: opacity };
+      });
+      union.sort(function (x, y) { return x.y - y.y; });
+      updateLensRows(union);
+      renderSidebar(union);
+      renderCanvas(union);
+      if (t < 1) { animRAF = requestAnimationFrame(frame); }
+      else { animRAF = null; renderNow(); }
+    }
+    animRAF = requestAnimationFrame(frame);
+  }
+
+  function toggleExpand(laneId) {
+    var before = layout(visibleRows());
+    state.overrides[laneId] = !isExpanded(laneId);
+    var after = layout(visibleRows());
+    animateToggle(before, after);
+  }
+
+  /* topic-zoom ladder: L0 Everything ↔ L1 Groups ↔ L2 Topics ↔ L3 Subtopics.
+     Stepping the ladder resets chevron overrides and exits focus mode. */
+  function stepTopic(dir) {
+    var n = clamp(state.topicLevel + dir, 0, TOPIC_LEVELS.length - 1);
+    if (n === state.topicLevel && !state.focus && Object.keys(state.overrides).length === 0) return;
+    var before = layout(visibleRows());
+    state.topicLevel = n;
+    state.overrides = {};
+    state.focus = null;
+    var after = layout(visibleRows());
+    animateToggle(before, after);
+    updateZoomChrome();
+  }
+  el.topicOut.addEventListener("click", function () { stepTopic(-1); });
+  el.topicIn.addEventListener("click", function () { stepTopic(1); });
+
+  /* wheel over the lane sidebar steps the topic ladder (canvas wheel = time zoom).
+     ctrlKey wheel = trackpad pinch (Chrome/Edge/Firefox) — accumulate a scale
+     and step at the 1.25 / 0.8 thresholds. */
+  var topicWheelAcc = 0, lastTopicStep = 0, topicPinchScale = 1;
+  el.sidebar.addEventListener("wheel", function (e) {
+    e.preventDefault(); // also suppresses browser page-zoom on ctrl+wheel
+    if (e.ctrlKey) {
+      topicPinchScale *= Math.pow(1.01, -e.deltaY);
+      if (topicPinchScale >= 1.25) { stepTopic(1); topicPinchScale = 1; }
+      else if (topicPinchScale <= 0.8) { stepTopic(-1); topicPinchScale = 1; }
+      return;
+    }
+    topicWheelAcc += e.deltaY;
+    var now = Date.now();
+    if (Math.abs(topicWheelAcc) >= 40 && now - lastTopicStep > 250) {
+      stepTopic(topicWheelAcc < 0 ? 1 : -1); // scroll up = split, scroll down = merge
+      topicWheelAcc = 0;
+      lastTopicStep = now;
+    }
+  }, { passive: false });
+
+  /* =====================================================================
+     12. FOCUS MODE
+  ===================================================================== */
+  function setFocus(laneId) {
+    var before = layout(visibleRows());
+    state.focus = (state.focus === laneId) ? state.focus : laneId;
+    if (NODE_BY_ID[laneId] && NODE_BY_ID[laneId].children) { state.overrides[laneId] = true; }
+    var after = layout(visibleRows());
+    animateToggle(before, after);
+    updateZoomChrome();
+  }
+  function clearFocus() {
+    var before = layout(visibleRows());
+    state.focus = null;
+    var after = layout(visibleRows());
+    animateToggle(before, after);
+    updateZoomChrome();
+  }
+  el.crumb.addEventListener("click", clearFocus);
+
+  /* =====================================================================
+     13. TIME ZOOM + PAN
+  ===================================================================== */
+  function zoomAt(newPx, anchorScreenX) {
+    newPx = clamp(newPx, PX_MIN, PX_MAX);
+    var anchorDateWorld = state.viewStartPx + anchorScreenX; // world px at anchor
+    var anchorDays = anchorDateWorld / state.pxPerDay;
+    state.pxPerDay = newPx;
+    state.viewStartPx = anchorDays * state.pxPerDay - anchorScreenX;
+    scheduleRender();
+  }
+
+  /* wheel = time zoom. ctrlKey wheel is how Chrome/Edge/Firefox deliver a
+     trackpad pinch (and real ctrl+scroll) — same zoom, finer deltas, and the
+     preventDefault suppresses browser page-zoom. */
+  el.canvasWrap.addEventListener("wheel", function (e) {
+    e.preventDefault();
+    cancelFly();
+    var rect = el.canvasWrap.getBoundingClientRect();
+    var anchorX = e.clientX - rect.left;
+    var factor = Math.pow(e.ctrlKey ? 1.01 : 1.0016, -e.deltaY);
+    zoomAt(state.pxPerDay * factor, anchorX);
+  }, { passive: false });
+
+  /* Safari delivers trackpad pinch as non-standard GestureEvents instead.
+     Feature-detected, so this block is inert everywhere else. */
+  if ("GestureEvent" in window || "ongesturestart" in document) {
+    var gesturePxStart = 0;
+    el.canvasWrap.addEventListener("gesturestart", function (e) {
+      e.preventDefault();
+      cancelFly();
+      gesturePxStart = state.pxPerDay;
+    });
+    el.canvasWrap.addEventListener("gesturechange", function (e) {
+      e.preventDefault();
+      var rect = el.canvasWrap.getBoundingClientRect();
+      var cx = typeof e.clientX === "number" ? e.clientX : rect.left + rect.width / 2;
+      zoomAt(gesturePxStart * (e.scale || 1), cx - rect.left);
+    });
+    el.canvasWrap.addEventListener("gestureend", function (e) { e.preventDefault(); });
+
+    var sbGestureBase = 1;
+    el.sidebar.addEventListener("gesturestart", function (e) {
+      e.preventDefault();
+      sbGestureBase = 1;
+    });
+    el.sidebar.addEventListener("gesturechange", function (e) {
+      e.preventDefault();
+      var scale = e.scale || 1;
+      var rel = scale / sbGestureBase;
+      if (rel >= 1.25) { stepTopic(1); sbGestureBase = scale; }
+      else if (rel <= 0.8) { stepTopic(-1); sbGestureBase = scale; }
+    });
+    el.sidebar.addEventListener("gestureend", function (e) { e.preventDefault(); });
+  }
+
+  /* eased camera flight in both axes (log-space zoom + linear center) */
+  var flyRAF = null;
+  function cancelFly() {
+    if (flyRAF) { cancelAnimationFrame(flyRAF); flyRAF = null; }
+  }
+  function flyTo(targetPx, targetCenterDays, duration) {
+    cancelFly();
+    targetPx = clamp(targetPx, PX_MIN, PX_MAX);
+    var rect = el.canvasWrap.getBoundingClientRect();
+    var W = Math.max(120, rect.width);
+    var fromPx = state.pxPerDay;
+    var fromCenter = (state.viewStartPx + W / 2) / fromPx;
+    if (REDUCED_MOTION) duration = 0;
+    var start = null;
+    function frame(ts) {
+      if (start === null) start = ts;
+      var t = duration <= 0 ? 1 : clamp((ts - start) / duration, 0, 1);
+      var e = easeOutCubic(t);
+      var px = fromPx * Math.pow(targetPx / fromPx, e);
+      var c = lerp(fromCenter, targetCenterDays, e);
+      state.pxPerDay = px;
+      state.viewStartPx = c * px - W / 2;
+      scheduleRender();
+      if (t < 1) flyRAF = requestAnimationFrame(frame);
+      else flyRAF = null;
+    }
+    flyRAF = requestAnimationFrame(frame);
+  }
+
+  function stepButtonZoom(dir) {
+    var level = levelFromPx(state.pxPerDay);
+    var idx = LEVEL_ORDER.indexOf(level);
+    var targetIdx = clamp(idx + dir, 0, LEVEL_ORDER.length - 1);
+    var targetPx = LEVELS[LEVEL_ORDER[targetIdx]].px;
+    if (targetPx === state.pxPerDay) return;
+    var rect = el.canvasWrap.getBoundingClientRect();
+    var center = Math.max(80, rect.width / 2);
+    var duration = 260;
+    var start = null;
+    var fromPx = state.pxPerDay;
+    function frame(ts) {
+      if (start === null) start = ts;
+      var t = clamp((ts - start) / duration, 0, 1);
+      var e = easeOutCubic(t);
+      zoomAt(lerp(fromPx, targetPx, e), center);
+      if (t < 1) requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  }
+  el.zoomIn.addEventListener("click", function () { stepButtonZoom(1); });
+  el.zoomOut.addEventListener("click", function () { stepButtonZoom(-1); });
+
+  /* drag to pan */
+  var dragging = false, dragStartX = 0, dragStartView = 0, dragMoved = 0;
+  el.canvasWrap.addEventListener("pointerdown", function (e) {
+    if (!el.svg.contains(e.target)) return; // only drag when it starts on the canvas itself
+    dragMoved = 0; // every fresh gesture clears the previous drag's click suppression
+    if (e.target.closest(".glyph")) return; // let glyph clicks through
+    cancelFly();
+    dragging = true;
+    dragStartX = e.clientX; dragStartView = state.viewStartPx;
+    el.canvasWrap.classList.add("is-dragging");
+    el.canvasWrap.setPointerCapture(e.pointerId);
+  });
+  el.canvasWrap.addEventListener("pointermove", function (e) {
+    var rect = el.canvasWrap.getBoundingClientRect();
+    var localX = e.clientX - rect.left;
+    var localY = e.clientY - rect.top;
+    if (dragging) {
+      var dx = e.clientX - dragStartX;
+      dragMoved = Math.max(dragMoved, Math.abs(dx));
+      state.viewStartPx = dragStartView - dx;
+      scheduleRender();
+    } else {
+      hitTestHover(localX, localY);
+    }
+  });
+  function endDrag() {
+    if (!dragging) return;
+    dragging = false;
+    el.canvasWrap.classList.remove("is-dragging");
+  }
+  el.canvasWrap.addEventListener("pointerup", endDrag);
+  el.canvasWrap.addEventListener("pointercancel", endDrag);
+  el.canvasWrap.addEventListener("pointerleave", function () { hideTooltip(); setHoverRow(null); });
+
+  function hitTestHover(localX, localY) {
+    var found = null;
+    if (lastRows) {
+      for (var i = 0; i < lastRows.length; i++) {
+        var r = lastRows[i];
+        if (localY >= r.y && localY < r.y + r.h) { found = r.key; break; }
+      }
+    }
+    if (found !== hoveredRow) setHoverRow(found);
+  }
+
+  /* resize */
+  var ro = new ResizeObserver(function () { scheduleRender(); });
+  ro.observe(el.canvasWrap);
+  el.sidebarScroll.addEventListener("scroll", function () { el.canvasWrap.scrollTop = el.sidebarScroll.scrollTop; });
+  el.canvasWrap.addEventListener("scroll", function () { el.sidebarScroll.scrollTop = el.canvasWrap.scrollTop; });
+
+  /* =====================================================================
+     14. TOOLTIP + POPOVER
+  ===================================================================== */
+  function showTooltip(clientX, clientY, ev) {
+    el.tooltip.hidden = false;
+    el.tooltip.style.left = clientX + "px";
+    el.tooltip.style.top = clientY + "px";
+    el.tooltip.textContent = "";
+    var b = document.createElement("b");
+    b.textContent = ev.title;
+    el.tooltip.appendChild(b);
+    el.tooltip.appendChild(document.createElement("br"));
+    var span = document.createElement("span");
+    span.className = "tt-date";
+    span.textContent = fmtDate(ev.dateObj) + (ev.future ? " · planned" : "");
+    el.tooltip.appendChild(span);
+  }
+  function hideTooltip() { el.tooltip.hidden = true; }
+
+  el.svg.addEventListener("pointermove", function (e) {
+    var g = e.target.closest(".glyph");
+    if (!g) { hideTooltip(); return; }
+    var ev = EVENTS.find(function (x) { return x.id === g.dataset.eventId; });
+    if (ev) showTooltip(e.clientX, e.clientY, ev);
+  });
+  el.svg.addEventListener("pointerleave", hideTooltip);
+
+  function wikiName(ev) {
+    var top = NODE_BY_ID[TOPLEVEL_OF[ev.lane]];
+    return (top ? top.name : "Topic") + ".md";
+  }
+
+  function buildPopover(ev) {
+    el.popover.textContent = "";
+    var close = document.createElement("button");
+    close.className = "pop-close"; close.type = "button"; close.setAttribute("aria-label", "Close");
+    close.textContent = "×";
+    close.addEventListener("click", hidePopover);
+    el.popover.appendChild(close);
+
+    var kicker = document.createElement("div");
+    kicker.className = "pop-kicker";
+    var dot = document.createElement("span");
+    dot.className = "dot";
+    dot.style.background = colorVar(ev.lane);
+    kicker.appendChild(dot);
+    var kickerText = document.createElement("span");
+    kickerText.textContent = GLYPH[ev.type].label;
+    kicker.appendChild(kickerText);
+    if (ev.future) {
+      var tag = document.createElement("span");
+      tag.className = "future-tag";
+      tag.textContent = "Planned";
+      kicker.appendChild(tag);
+    }
+    el.popover.appendChild(kicker);
+
+    var title = document.createElement("div");
+    title.className = "pop-title";
+    title.textContent = ev.title;
+    el.popover.appendChild(title);
+
+    var dateLine = document.createElement("div");
+    dateLine.className = "pop-date";
+    dateLine.textContent = fmtDate(ev.dateObj);
+    el.popover.appendChild(dateLine);
+
+    function field(label, valueNode) {
+      var wrap = document.createElement("div");
+      wrap.className = "pop-field";
+      var l = document.createElement("div");
+      l.className = "pop-label"; l.textContent = label;
+      wrap.appendChild(l);
+      wrap.appendChild(valueNode);
+      el.popover.appendChild(wrap);
+    }
+    function textValue(text, muted) {
+      var v = document.createElement("div");
+      v.className = "pop-value" + (muted ? " muted" : "");
+      v.textContent = text;
+      return v;
+    }
+
+    var sourceLine = "";
+    if (ev.type === "email") {
+      field("From", textValue(ev.from));
+      field("Subject", textValue(ev.title));
+      field("Gist", textValue(ev.gist, true));
+      sourceLine = "source: email " + ev.msgId + " · thread " + ev.threadId;
+    } else if (ev.type === "meeting") {
+      field("Attendees", textValue(ev.attendees.join(", ")));
+      var list = document.createElement("ul");
+      list.className = "pop-outcomes";
+      (ev.outcomes || []).forEach(function (o) {
+        var li = document.createElement("li");
+        li.textContent = o;
+        list.appendChild(li);
+      });
+      field(ev.future ? "Agenda" : "Outcomes", list);
+      sourceLine = "source: " + (ev.sourceLabel || "Granola transcript");
+    } else {
+      field("Note", textValue(ev.note, true));
+      sourceLine = "source: " + (ev.sourceLabel || "wiki synthesis");
+    }
+
+    var src = document.createElement("div");
+    src.className = "pop-source";
+    src.textContent = sourceLine;
+    el.popover.appendChild(src);
+
+    var wiki = document.createElement("a");
+    wiki.className = "pop-wiki";
+    wiki.href = "#";
+    wiki.addEventListener("click", function (e) { e.preventDefault(); });
+    wiki.textContent = "Open in wiki → " + wikiName(ev);
+    el.popover.appendChild(wiki);
+  }
+
+  function showPopover(ev, anchorX, anchorY) {
+    buildPopover(ev);
+    el.popover.hidden = false;
+    el.popoverBackdrop.hidden = false;
+    var wrapRect = el.canvasWrap.getBoundingClientRect();
+    var pw = 300, ph = el.popover.offsetHeight || 260;
+    var left = anchorX + 16;
+    var top = anchorY - 20;
+    if (left + pw > wrapRect.width - 12) left = anchorX - pw - 16;
+    if (left < 12) left = 12;
+    if (top + ph > wrapRect.height - 12) top = wrapRect.height - ph - 12;
+    if (top < 12) top = 12;
+    el.popover.style.left = left + "px";
+    el.popover.style.top = top + "px";
+  }
+  function hidePopover() {
+    el.popover.hidden = true;
+    el.popoverBackdrop.hidden = true;
+  }
+  el.popoverBackdrop.addEventListener("click", hidePopover);
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape") return;
+    if (!el.popover.hidden) { hidePopover(); return; }
+    if (!el.searchHint.hidden) { hideHint(); return; }
+    if (lens.active) clearLens();
+  });
+
+  function openGlyph(g) {
+    var ev = EVENTS.find(function (x) { return x.id === g.dataset.eventId; });
+    if (!ev) return;
+    var wrapRect = el.canvasWrap.getBoundingClientRect();
+    var gRect = g.getBoundingClientRect();
+    hideTooltip();
+    showPopover(ev, gRect.left - wrapRect.left + gRect.width / 2, gRect.top - wrapRect.top + gRect.height / 2);
+  }
+  el.svg.addEventListener("click", function (e) {
+    if (dragMoved > 4) return; // suppress click-after-drag
+    var g = e.target.closest(".glyph");
+    if (g) openGlyph(g);
+  });
+  el.svg.addEventListener("keydown", function (e) {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    var g = e.target.closest(".glyph");
+    if (g) { e.preventDefault(); openGlyph(g); }
+  });
+
+  /* =====================================================================
+     15. SEARCH LENS — canned queries with precomputed relevance
+  ===================================================================== */
+  function findEvent(lane, title) {
+    return EVENTS.find(function (ev) { return ev.lane === lane && ev.title === title; }) || null;
+  }
+
+  var CANNED_QUERIES = [
+    {
+      q: "pilot site pricing agreement",
+      camera: { px: LEVELS.week.px, center: "2026-01-11" },
+      focus: "northwind-contract",
+      heat: [
+        { lane: "northwind-contract", start: "2025-11-10", end: "2025-12-15", intensity: 0.25 },
+        { lane: "northwind-contract", start: "2025-12-15", end: "2026-01-02", intensity: 0.55 },
+        { lane: "northwind-contract", start: "2026-01-02", end: "2026-01-20", intensity: 1.0 }
+      ],
+      pins: [
+        { lane: "northwind-contract", title: "MSA signed" },
+        { lane: "northwind-contract", title: "Final terms walkthrough" },
+        { lane: "northwind-contract", title: "Re: MSA effective date" }
+      ],
+      ring: 1,
+      answer: {
+        text: "Per-site pricing was locked at $4,200/mo in the signed MSA (3-year term, tiered volume discount above 8 sites).",
+        prov: "source: email m_9a02b · thread t_4c19 · Jan 16, 2026",
+        wiki: "Northwind/Contract.md"
+      }
+    },
+    {
+      q: "when does phase 2 go live",
+      camera: { px: LEVELS.month.px, center: "2026-09-08" },
+      focus: null,
+      heat: [
+        { lane: "northwind-rollout", start: "2026-08-04", end: "2026-09-01", intensity: 0.35 },
+        { lane: "northwind-rollout", start: "2026-09-01", end: "2026-09-29", intensity: 0.9 }
+      ],
+      pins: [
+        { lane: "northwind-rollout", title: "Phase 2 go-live" }
+      ],
+      ring: 1,
+      answer: {
+        text: "Phase 2 goes live on Sep 15, 2026 — full rollout to the remaining 11 sites, pending the Sep 1 timeline walkthrough.",
+        prov: "source: calendar · c_77f1 · Sep 15, 2026",
+        wiki: "Northwind/Rollout.md"
+      }
+    },
+    {
+      q: "lake cabin trip bookings",
+      camera: { px: LEVELS.week.px, center: "2026-06-17" },
+      focus: "family",
+      heat: [
+        { lane: "family", start: "2026-06-05", end: "2026-06-20", intensity: 0.7 },
+        { lane: "family", start: "2026-06-20", end: "2026-06-28", intensity: 1.0 }
+      ],
+      pins: [
+        { lane: "family", title: "Check-in instructions" },
+        { lane: "family", title: "Trip: Lake cabin week (Jun 20–28)" },
+        { lane: "family", title: "Re: early check-in" }
+      ],
+      ring: 0,
+      answer: null
+    },
+    {
+      q: "northwind clinical data issues",
+      camera: { px: LEVELS.quarter.px, center: "2026-03-20" },
+      focus: null,
+      heat: [
+        { lane: "northwind-clinical", start: "2025-12-01", end: "2025-12-20", intensity: 0.8 },
+        { lane: "northwind-clinical", start: "2026-01-05", end: "2026-02-18", intensity: 0.4 },
+        { lane: "northwind-clinical", start: "2026-06-05", end: "2026-07-06", intensity: 0.9 }
+      ],
+      clusters: [
+        { label: "Dec 2025", start: "2025-12-01", end: "2025-12-20" },
+        { label: "Jun 2026", start: "2026-06-05", end: "2026-07-06" }
+      ],
+      pins: [
+        { lane: "northwind-clinical", title: "Pilot data quality review" },
+        { lane: "northwind-clinical", title: "Clinical data kickoff" },
+        { lane: "northwind-clinical", title: "Re: field mapping question" }
+      ],
+      ring: 0,
+      answer: null
+    }
+  ];
+  // precompute Date objects once
+  CANNED_QUERIES.forEach(function (spec) {
+    spec.centerD = parseISO(spec.camera.center);
+    (spec.heat || []).forEach(function (s) { s.startD = parseISO(s.start); s.endD = parseISO(s.end); });
+    (spec.clusters || []).forEach(function (c) { c.startD = parseISO(c.start); c.endD = parseISO(c.end); });
+  });
+
+  function snapshotView() {
+    return {
+      px: state.pxPerDay,
+      viewStartPx: state.viewStartPx,
+      focus: state.focus,
+      topicLevel: state.topicLevel,
+      overrides: Object.assign({}, state.overrides)
+    };
+  }
+
+  function applyTopicState(focus, topicLevel, overrides) {
+    var before = layout(visibleRows());
+    state.focus = focus;
+    if (typeof topicLevel === "number") state.topicLevel = topicLevel;
+    if (overrides) state.overrides = overrides;
+    if (focus && NODE_BY_ID[focus] && NODE_BY_ID[focus].children) state.overrides[focus] = true;
+    var after = layout(visibleRows());
+    animateToggle(before, after);
+    updateZoomChrome();
+  }
+
+  function activateLens(spec) {
+    if (!lens.active) lens.prev = snapshotView();
+    lens.active = true;
+    lens.spec = spec;
+    // relevance: pin events + everything inside a heat segment on its lane
+    lens.relevant = new Set();
+    (spec.heat || []).forEach(function (seg) {
+      var s = seg.startD.getTime(), e2 = seg.endD.getTime();
+      EVENTS.forEach(function (ev) {
+        if (ev.lane === seg.lane && ev.dateObj.getTime() >= s && ev.dateObj.getTime() <= e2) lens.relevant.add(ev.id);
+      });
+    });
+    lens.pinEvents = (spec.pins || []).map(function (p) { return findEvent(p.lane, p.title); }).filter(Boolean);
+    lens.pinEvents.forEach(function (ev) { lens.relevant.add(ev.id); });
+    var laneSet = {};
+    (spec.heat || []).forEach(function (s) { laneSet[s.lane] = true; });
+    lens.pinEvents.forEach(function (ev) { laneSet[ev.lane] = true; });
+    lens.lanes = Object.keys(laneSet);
+
+    applyTopicState(spec.focus || null, null, null);
+    flyTo(spec.camera.px, daysWorld(spec.centerD), 700);
+    buildAnswerCard(spec);
+    buildRail(spec);
+    el.searchInput.value = spec.q;
+    el.searchClear.hidden = false;
+    hideHint();
+    scheduleRender();
+  }
+
+  function clearLens() {
+    if (!lens.active) return;
+    var prev = lens.prev;
+    lens.active = false;
+    lens.spec = null;
+    lens.prev = null;
+    lens.relevant = new Set();
+    lens.pinEvents = [];
+    lens.lanes = [];
+    lensRowSet = null;
+    el.lensCard.hidden = true;
+    el.lensRail.hidden = true;
+    el.edgeChips.textContent = "";
+    el.searchInput.value = "";
+    el.searchClear.hidden = true;
+    if (prev) {
+      applyTopicState(prev.focus, prev.topicLevel, prev.overrides);
+      var rect = el.canvasWrap.getBoundingClientRect();
+      var W = Math.max(120, rect.width);
+      flyTo(prev.px, (prev.viewStartPx + W / 2) / prev.px, 600);
+    }
+    scheduleRender();
+  }
+
+  function buildAnswerCard(spec) {
+    if (!spec.answer) { el.lensCard.hidden = true; return; }
+    el.lensCard.textContent = "";
+    var kicker = document.createElement("div");
+    kicker.className = "lc-kicker";
+    kicker.textContent = "Answer · from evidence";
+    el.lensCard.appendChild(kicker);
+    var text = document.createElement("div");
+    text.className = "lc-text";
+    text.textContent = spec.answer.text;
+    el.lensCard.appendChild(text);
+    var prov = document.createElement("div");
+    prov.className = "lc-prov";
+    prov.textContent = spec.answer.prov;
+    el.lensCard.appendChild(prov);
+    var wiki = document.createElement("a");
+    wiki.className = "lc-wiki";
+    wiki.href = "#";
+    wiki.addEventListener("click", function (e) { e.preventDefault(); });
+    wiki.textContent = "Open in wiki → " + spec.answer.wiki;
+    el.lensCard.appendChild(wiki);
+    el.lensCard.hidden = false;
+  }
+
+  function buildRail(spec) {
+    el.lensRail.textContent = "";
+    if (!lens.pinEvents.length) { el.lensRail.hidden = true; return; }
+    var title = document.createElement("div");
+    title.className = "rail-title";
+    title.textContent = "Top hits";
+    el.lensRail.appendChild(title);
+    lens.pinEvents.forEach(function (ev, i) {
+      var item = document.createElement("button");
+      item.type = "button";
+      item.className = "rail-item";
+      var num = document.createElement("span");
+      num.className = "rail-num";
+      num.textContent = String(i + 1);
+      item.appendChild(num);
+      var body = document.createElement("span");
+      body.className = "rail-body";
+      var t = document.createElement("span");
+      t.className = "rail-t";
+      t.textContent = ev.title;
+      body.appendChild(t);
+      var dd = document.createElement("span");
+      dd.className = "rail-d";
+      dd.textContent = fmtDate(ev.dateObj);
+      body.appendChild(dd);
+      item.appendChild(body);
+      item.addEventListener("click", function () {
+        var px = ev.type === "email" ? LEVELS.week.px : LEVELS.month.px;
+        flyTo(px, daysWorld(ev.dateObj), 600);
+      });
+      el.lensRail.appendChild(item);
+    });
+    el.lensRail.hidden = false;
+  }
+
+  /* ------- search input wiring ------- */
+  function normalizeQuery(s) { return (s || "").trim().toLowerCase().replace(/\s+/g, " "); }
+  function matchCanned(s) {
+    var n = normalizeQuery(s);
+    if (!n) return null;
+    return CANNED_QUERIES.find(function (c) { return c.q === n; }) || null;
+  }
+
+  function showHint() {
+    el.searchHint.textContent = "";
+    var title = document.createElement("div");
+    title.className = "hint-title";
+    title.textContent = "Mockup search — try one of these";
+    el.searchHint.appendChild(title);
+    CANNED_QUERIES.forEach(function (c) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.textContent = "“" + c.q + "”";
+      b.addEventListener("mousedown", function (e) {
+        e.preventDefault();
+        activateLens(c);
+      });
+      el.searchHint.appendChild(b);
+    });
+    el.searchHint.hidden = false;
+  }
+  function hideHint() { el.searchHint.hidden = true; }
+
+  el.searchInput.addEventListener("keydown", function (e) {
+    if (e.key === "Enter") {
+      var spec = matchCanned(el.searchInput.value);
+      if (spec) activateLens(spec);
+      else if (normalizeQuery(el.searchInput.value)) showHint();
+    } else if (e.key === "Escape") {
+      hideHint();
+      if (lens.active) clearLens();
+      el.searchInput.blur();
+      e.stopPropagation();
+    }
+  });
+  el.searchInput.addEventListener("input", function () {
+    var v = normalizeQuery(el.searchInput.value);
+    if (!v) { hideHint(); return; }
+    if (matchCanned(v)) { hideHint(); return; }
+    showHint();
+  });
+  el.searchInput.addEventListener("blur", function () {
+    setTimeout(hideHint, 150);
+  });
+  el.searchClear.addEventListener("click", function () { clearLens(); });
+
+  /* =====================================================================
+     16. LEGEND
+  ===================================================================== */
+  function buildLegend() {
+    el.legendPop.textContent = "";
+    var title = document.createElement("div");
+    title.className = "legend-title";
+    title.textContent = "Glyphs";
+    el.legendPop.appendChild(title);
+    ["init", "decision", "meeting", "milestone", "email"].forEach(function (type) {
+      var spec = GLYPH[type];
+      var row = document.createElement("div");
+      row.className = "legend-row";
+      var svg = svgEl("svg", { class: "glyph-swatch", viewBox: "-9 -9 18 18" });
+      var shape;
+      if (spec.shape === "circle") { shape = svgEl("circle", { r: spec.r, fill: "var(--ink-secondary)" }); }
+      else { shape = svgEl("polygon", { points: spec.points, fill: "var(--ink-secondary)" }); }
+      svg.appendChild(shape);
+      row.appendChild(svg);
+      var label = document.createElement("span");
+      label.textContent = spec.label;
+      row.appendChild(label);
+      el.legendPop.appendChild(row);
+    });
+    var hint = document.createElement("div");
+    hint.className = "legend-hint";
+    hint.textContent = "hollow / dashed = planned";
+    el.legendPop.appendChild(hint);
+  }
+
+  var legendPinned = false;
+  function setLegendOpen(open) {
+    el.legendPop.hidden = !open;
+    el.legendBtn.setAttribute("aria-expanded", String(open));
+  }
+  el.legendBtn.addEventListener("click", function (e) {
+    e.stopPropagation();
+    legendPinned = !legendPinned;
+    setLegendOpen(legendPinned);
+  });
+  el.legendWrap.addEventListener("mouseenter", function () { setLegendOpen(true); });
+  el.legendWrap.addEventListener("mouseleave", function () { if (!legendPinned) setLegendOpen(false); });
+  document.addEventListener("click", function (e) {
+    if (!el.legendWrap.contains(e.target)) { legendPinned = false; setLegendOpen(false); }
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") { legendPinned = false; setLegendOpen(false); }
+  });
+
+  /* =====================================================================
+     17. INIT
+  ===================================================================== */
+  function init() {
+    buildLegend();
+    var rect = el.canvasWrap.getBoundingClientRect();
+    var W = Math.max(600, rect.width || 900);
+    state.pxPerDay = LEVELS.month.px;
+    state.viewStartPx = daysWorld(TODAY) * state.pxPerDay - 0.65 * W;
+    renderNow();
+    // one more pass after layout settles (fonts/scrollbars can shift width)
+    requestAnimationFrame(function () {
+      var r2 = el.canvasWrap.getBoundingClientRect();
+      if (r2.width > 0) {
+        state.viewStartPx = daysWorld(TODAY) * state.pxPerDay - 0.65 * r2.width;
+        renderNow();
+      }
+    });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
+})();
+</script>

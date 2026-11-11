@@ -137,6 +137,19 @@ Available tools (full `manage` surface):
 | `calendar_delete` | Delete event |
 | `calendar_rsvp` | Respond to an invite — sends iTIP REPLY to the organizer (`notify_organizer=false` to skip) |
 
+### Topics (Meridian topic × time index)
+
+The agent judges topic membership and salience; Courier stores, validates and serves.
+
+| Tool | Description |
+|------|-------------|
+| `topic_list` | Topic registry: ids, paths, aliases, status, wiki_path, event counts, first/last activity |
+| `topic_create` | Create a topic — idempotent per parent; permanent slug id (explicit `topic_id` on collision) |
+| `topic_update` | Rename, move (`parent: ""` = root), edit aliases/description/wiki_path, archive/unarchive |
+| `topic_merge` | Merge one topic into another — events, aliases, children move; stale references follow |
+| `topic_tag` | Batch-tag items (email auto-fetched; calendar/meeting supplied); re-tagging replaces |
+| `topic_timeline` | Events oldest-first in local time, filtered by topic subtree, range, salience, type, participant |
+
 ### Status
 
 | Tool | Description |
@@ -197,7 +210,7 @@ Courier MCP Server ← the novel layer
     └─────────────────────┘
     │
     ▼
-SQLite (state, watermarks, contact signals)
+SQLite (state, watermarks, contact signals, topic registry + timeline index)
     │
     ▼
 JMAP API ──── CalDAV API
