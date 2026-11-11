@@ -19,7 +19,7 @@
     --hover-wash:        rgba(11,11,11,0.045);
     --span-alpha: 0.14;
 
-    --series-1: #2a78d6; /* Glaukos — blue */
+    --series-1: #2a78d6; /* Northwind — blue */
     --series-2: #1baf7a; /* Courier — aqua */
     --series-3: #eda100; /* Family & Travel — yellow */
     --series-4: #008300; /* Finance & Legal — green */
@@ -904,11 +904,11 @@
      1. FAKE DATA
   ===================================================================== */
   var LANES = [
-    { id: "glaukos", name: "Glaukos", color: 1, featured: true, children: [
-        { id: "glaukos-contract", name: "Contract" },
-        { id: "glaukos-rollout", name: "Rollout" },
-        { id: "glaukos-clinical", name: "Clinical Data" },
-        { id: "glaukos-team", name: "Team" }
+    { id: "northwind", name: "Northwind", color: 1, featured: true, children: [
+        { id: "northwind-contract", name: "Contract" },
+        { id: "northwind-rollout", name: "Rollout" },
+        { id: "northwind-clinical", name: "Clinical Data" },
+        { id: "northwind-team", name: "Team" }
       ]
     },
     { id: "courier", name: "Courier", color: 2 },
@@ -920,7 +920,7 @@
   /* Super-group tree for the topic-zoom ladder:
      everything (L0) → work / personal (L1) → five topics (L2) → subtopics (L3) */
   function laneById(id) { for (var i = 0; i < LANES.length; i++) { if (LANES[i].id === id) return LANES[i]; } return null; }
-  var GROUP_WORK = { id: "work", name: "Work", group: true, children: [laneById("glaukos"), laneById("courier")] };
+  var GROUP_WORK = { id: "work", name: "Work", group: true, children: [laneById("northwind"), laneById("courier")] };
   var GROUP_PERSONAL = { id: "personal", name: "Personal", group: true, children: [laneById("family"), laneById("finance"), laneById("health")] };
   var ROOT = { id: "everything", name: "Everything", group: true, children: [GROUP_WORK, GROUP_PERSONAL] };
 
@@ -983,38 +983,38 @@
     });
   }
 
-  /* ---- Glaukos : topic initiation ---- */
-  addEvent({ lane: "glaukos", type: "init", salience: "high", date: "2025-10-14",
+  /* ---- Northwind : topic initiation ---- */
+  addEvent({ lane: "northwind", type: "init", salience: "high", date: "2025-10-14",
     title: "Intro from Dana Whitfield",
     from: "Dana Whitfield <dana.whitfield@meridianhealthpartners.com>",
-    gist: "Cold intro on behalf of Glaukos Therapeutics — exploring a clinical data-sharing pilot.",
+    gist: "Cold intro on behalf of Northwind Therapeutics — exploring a clinical data-sharing pilot.",
     msgId: "m_8f3a2", threadId: "t_4c19" });
 
-  /* ---- Glaukos / Contract ---- */
-  addEvent({ lane: "glaukos-contract", type: "milestone", salience: "medium", date: "2025-11-03",
+  /* ---- Northwind / Contract ---- */
+  addEvent({ lane: "northwind-contract", type: "milestone", salience: "medium", date: "2025-11-03",
     title: "Contract terms proposal sent",
     note: "Sent initial commercial terms — 3-year term, tiered volume pricing.",
     sourceLabel: "email · m_1c77e · thread t_4c19" });
-  addEvent({ lane: "glaukos-contract", type: "meeting", salience: "high", date: "2025-11-18",
+  addEvent({ lane: "northwind-contract", type: "meeting", salience: "high", date: "2025-11-18",
     title: "Contract kickoff call",
     attendees: ["Jim Perry", "Dana Whitfield", "Priya Nakamura (Legal)"],
-    outcomes: ["Agreed to target signature by mid-January.", "Glaukos to send redlines on indemnification by Nov 25."],
+    outcomes: ["Agreed to target signature by mid-January.", "Northwind to send redlines on indemnification by Nov 25."],
     sourceLabel: "Granola transcript" });
-  addEvent({ lane: "glaukos-contract", type: "meeting", salience: "medium", date: "2025-12-09",
+  addEvent({ lane: "northwind-contract", type: "meeting", salience: "medium", date: "2025-12-09",
     title: "Redline review call",
-    attendees: ["Jim Perry", "Priya Nakamura (Legal)", "Tom Osei (Glaukos Legal)"],
+    attendees: ["Jim Perry", "Priya Nakamura (Legal)", "Tom Osei (Northwind Legal)"],
     outcomes: ["Indemnification cap resolved at 2x contract value.", "Data residency clause deferred to the Clinical Data track."],
     sourceLabel: "Granola transcript" });
-  addEvent({ lane: "glaukos-contract", type: "meeting", salience: "medium", date: "2026-01-08",
+  addEvent({ lane: "northwind-contract", type: "meeting", salience: "medium", date: "2026-01-08",
     title: "Final terms walkthrough",
     attendees: ["Jim Perry", "Dana Whitfield"],
     outcomes: ["Final pricing confirmed.", "Signature scheduled for Jan 16."],
     sourceLabel: "Granola transcript" });
-  addEvent({ lane: "glaukos-contract", type: "decision", salience: "high", date: "2026-01-16",
+  addEvent({ lane: "northwind-contract", type: "decision", salience: "high", date: "2026-01-16",
     title: "MSA signed",
     note: "Master Services Agreement executed by both parties — 3-year initial term.",
     sourceLabel: "email · m_9a02b · thread t_4c19" });
-  emailBurst("glaukos-contract", "2025-11-01", ["t_4c19", "t_4c22"], [
+  emailBurst("northwind-contract", "2025-11-01", ["t_4c19", "t_4c22"], [
     [0, "Priya Nakamura", "Re: redline pass", "Comments back on Section 7 indemnification."],
     [3, "Dana Whitfield", "Signature packet", "DocuSign packet queued, pending legal sign-off."],
     [6, "Tom Osei", "Insurance certificate attached", "COI for the MSA insurance rider."],
@@ -1035,8 +1035,8 @@
     [70, "Dana Whitfield", "Re: onboarding kickoff timing", "Proposing rollout kickoff for early March."]
   ]);
 
-  /* ---- Glaukos / Rollout ---- */
-  addEvent({ lane: "glaukos-rollout", type: "meeting", salience: "high", date: "2026-03-03",
+  /* ---- Northwind / Rollout ---- */
+  addEvent({ lane: "northwind-rollout", type: "meeting", salience: "high", date: "2026-03-03",
     title: "Rollout kickoff",
     attendees: ["Jim Perry", "Dana Whitfield", "Marcus Webb (PM)"],
     outcomes: ["Defined a 3-site pilot approach.", "Site selection criteria due Mar 20."],
@@ -1049,14 +1049,14 @@
     ["2026-05-12", "Rollout check-in", ["Staff training dates locked for late May.", "Support escalation path documented."]],
     ["2026-05-26", "Rollout check-in", ["Go-live checklist walked end-to-end.", "No open blockers ahead of June 1."]]
   ].forEach(function (m) {
-    addEvent({ lane: "glaukos-rollout", type: "meeting", salience: "medium", date: m[0], title: m[1],
+    addEvent({ lane: "northwind-rollout", type: "meeting", salience: "medium", date: m[0], title: m[1],
       attendees: ["Jim Perry", "Marcus Webb (PM)", "Dana Whitfield"], outcomes: m[2], sourceLabel: "Granola transcript" });
   });
-  addEvent({ lane: "glaukos-rollout", type: "decision", salience: "high", date: "2026-04-22",
+  addEvent({ lane: "northwind-rollout", type: "decision", salience: "high", date: "2026-04-22",
     title: "Pilot site selected",
     note: "Selected Riverbend Medical Center as the lead pilot site over two alternates.",
     sourceLabel: "Granola transcript" });
-  addEvent({ lane: "glaukos-rollout", type: "milestone", salience: "high", date: "2026-06-01",
+  addEvent({ lane: "northwind-rollout", type: "milestone", salience: "high", date: "2026-06-01",
     title: "Pilot go-live at Riverbend",
     note: "Riverbend Medical Center pilot went live on schedule.",
     sourceLabel: "calendar · c_66a20" });
@@ -1065,14 +1065,14 @@
     ["2026-06-23", ["Support ticket volume trending down week over week.", "Draft phase 1 completion criteria circulated."]],
     ["2026-07-07", ["Phase 2 site list narrowed to 11.", "Staffing plan for Phase 2 training approved."]]
   ].forEach(function (m) {
-    addEvent({ lane: "glaukos-rollout", type: "meeting", salience: "medium", date: m[0], title: "Rollout check-in",
+    addEvent({ lane: "northwind-rollout", type: "meeting", salience: "medium", date: m[0], title: "Rollout check-in",
       attendees: ["Jim Perry", "Marcus Webb (PM)", "Dana Whitfield"], outcomes: m[1], sourceLabel: "Granola transcript" });
   });
-  addEvent({ lane: "glaukos-rollout", type: "decision", salience: "high", date: "2026-06-30",
+  addEvent({ lane: "northwind-rollout", type: "decision", salience: "high", date: "2026-06-30",
     title: "Rollout phase 1 complete",
     note: "Pilot declared complete — metrics green across all three tracking areas; Phase 2 approved.",
     sourceLabel: "Granola transcript" });
-  addEvent({ lane: "glaukos-rollout", type: "milestone", salience: "high", date: "2026-09-15",
+  addEvent({ lane: "northwind-rollout", type: "milestone", salience: "high", date: "2026-09-15",
     title: "Phase 2 go-live",
     note: "Full rollout to the remaining 11 sites begins.",
     sourceLabel: "calendar · c_77f1" });
@@ -1084,10 +1084,10 @@
     ["2026-09-29", ["Planned: first-week Phase 2 retro."]],
     ["2026-10-13", ["Planned: Phase 2 metrics review."]]
   ].forEach(function (m) {
-    addEvent({ lane: "glaukos-rollout", type: "meeting", salience: "medium", date: m[0], title: "Rollout check-in",
+    addEvent({ lane: "northwind-rollout", type: "meeting", salience: "medium", date: m[0], title: "Rollout check-in",
       attendees: ["Jim Perry", "Marcus Webb (PM)"], outcomes: m[1], sourceLabel: "Granola transcript" });
   });
-  emailBurst("glaukos-rollout", "2026-03-01", ["t_5510", "t_5514"], [
+  emailBurst("northwind-rollout", "2026-03-01", ["t_5510", "t_5514"], [
     [1, "Marcus Webb", "Site readiness checklist", "Draft checklist for pilot site evaluation."],
     [4, "Dana Whitfield", "Re: pilot site NDA", "Riverbend legal wants a mutual NDA first."],
     [9, "Marcus Webb", "Training schedule draft", "Proposed dates for onsite staff training."],
@@ -1103,7 +1103,7 @@
     [63, "Marcus Webb", "Onsite visit logistics", "Travel plan for the go-live week."],
     [69, "Riverbend Staff Lead", "Re: pilot metrics dashboard", "Requesting read access ahead of go-live."]
   ]);
-  emailBurst("glaukos-rollout", "2026-06-01", ["t_5520", "t_5523"], [
+  emailBurst("northwind-rollout", "2026-06-01", ["t_5520", "t_5523"], [
     [0, "Marcus Webb", "Go-live day 1 status", "All systems green after morning cutover."],
     [2, "Riverbend IT", "Re: login issue — resolved", "SSO group membership fix deployed."],
     [4, "Marcus Webb", "Week 1 metrics snapshot", "Adoption at 74% of trained staff."],
@@ -1123,17 +1123,17 @@
     [36, "Dana Whitfield", "Phase 2 kickoff logistics", "Proposing dates for the Phase 2 kickoff."]
   ]);
 
-  /* ---- Glaukos / Clinical Data ---- */
-  addEvent({ lane: "glaukos-clinical", type: "meeting", salience: "high", date: "2025-12-05",
+  /* ---- Northwind / Clinical Data ---- */
+  addEvent({ lane: "northwind-clinical", type: "meeting", salience: "high", date: "2025-12-05",
     title: "Clinical data kickoff",
-    attendees: ["Jim Perry", "Dr. Elena Marsh (Clinical)", "Tom Osei (Glaukos Legal)"],
+    attendees: ["Jim Perry", "Dr. Elena Marsh (Clinical)", "Tom Osei (Northwind Legal)"],
     outcomes: ["Agreed on a Safe Harbor de-identification standard.", "Data use agreement to be drafted separately from the MSA."],
     sourceLabel: "Granola transcript" });
-  addEvent({ lane: "glaukos-clinical", type: "decision", salience: "high", date: "2026-02-18",
+  addEvent({ lane: "northwind-clinical", type: "decision", salience: "high", date: "2026-02-18",
     title: "Data safety review passed",
     note: "Independent review confirmed the de-identification approach meets the Safe Harbor standard.",
     sourceLabel: "email · m_2b91f · thread t_7710" });
-  emailBurst("glaukos-clinical", "2026-01-05", ["t_7710", "t_7716"], [
+  emailBurst("northwind-clinical", "2026-01-05", ["t_7710", "t_7716"], [
     [0, "Dr. Elena Marsh", "Re: data use agreement draft", "Comments on scope of permitted use."],
     [4, "Tom Osei", "De-identification methodology attached", "Methodology memo for reviewer sign-off."],
     [9, "Dr. Elena Marsh", "Re: safety review scope", "Confirming reviewer covers both sites."],
@@ -1144,12 +1144,12 @@
     [37, "Tom Osei", "Audit log requirements", "Logging requirements for the pilot period."],
     [43, "Dr. Elena Marsh", "Re: safety review sign-off", "Sign-off recorded ahead of Feb 18."]
   ]);
-  addEvent({ lane: "glaukos-clinical", type: "meeting", salience: "medium", date: "2026-06-17",
+  addEvent({ lane: "northwind-clinical", type: "meeting", salience: "medium", date: "2026-06-17",
     title: "Pilot data quality review",
     attendees: ["Jim Perry", "Dr. Elena Marsh (Clinical)", "Marcus Webb (PM)"],
     outcomes: ["First month of pilot data passed completeness checks.", "Two field-mapping fixes queued for the next sync."],
     sourceLabel: "Granola transcript" });
-  emailBurst("glaukos-clinical", "2026-06-05", ["t_7720"], [
+  emailBurst("northwind-clinical", "2026-06-05", ["t_7720"], [
     [0, "Dr. Elena Marsh", "Pilot data extract — first pull", "First de-identified extract delivered."],
     [5, "Data Team", "Re: field mapping question", "Two lab-result fields mapped incorrectly."],
     [11, "Dr. Elena Marsh", "Re: completeness report", "98.6% completeness across required fields."],
@@ -1158,25 +1158,25 @@
     [31, "Data Team", "June extract delivered", "Second monthly extract, clean on first pass."]
   ]);
 
-  /* ---- Glaukos / Team ---- */
-  addEvent({ lane: "glaukos-team", type: "meeting", salience: "medium", date: "2025-11-10",
+  /* ---- Northwind / Team ---- */
+  addEvent({ lane: "northwind-team", type: "meeting", salience: "medium", date: "2025-11-10",
     title: "Account team staffing call",
     attendees: ["Jim Perry", "Marcus Webb (PM)"],
     outcomes: ["Assigned Marcus as delivery PM.", "Identified need for a clinical liaison role."],
     sourceLabel: "Granola transcript" });
-  addEvent({ lane: "glaukos-team", type: "milestone", salience: "medium", date: "2025-12-02",
+  addEvent({ lane: "northwind-team", type: "milestone", salience: "medium", date: "2025-12-02",
     title: "Team fully staffed",
     note: "PM, clinical liaison, and support engineer roles filled.",
     sourceLabel: "email · m_5c10a · thread t_4c19" });
-  emailBurst("glaukos-team", "2025-11-12", ["t_4c30"], [
+  emailBurst("northwind-team", "2025-11-12", ["t_4c30"], [
     [0, "Marcus Webb", "Re: PM handoff notes", "Context dump ahead of taking over delivery."],
-    [5, "Ops", "Org chart attached", "Updated Glaukos account team org chart."],
+    [5, "Ops", "Org chart attached", "Updated Northwind account team org chart."],
     [11, "Marcus Webb", "Re: on-call rotation", "Draft rotation for pilot support."],
     [16, "Support", "Support engineer intro", "Introducing the assigned support engineer."],
     [21, "Marcus Webb", "Re: escalation path doc", "Finalized escalation tiers."],
     [26, "Clinical Liaison", "Welcome note to new liaison", "Onboarding note and context links."]
   ]);
-  emailBurst("glaukos-team", "2026-06-10", ["t_4c31"], [
+  emailBurst("northwind-team", "2026-06-10", ["t_4c31"], [
     [0, "Marcus Webb", "Re: pilot on-call retro", "On-call load was light; rotation unchanged."],
     [12, "Ops", "Q3 staffing confirmation", "Same team confirmed through Phase 2."],
     [25, "Marcus Webb", "Re: Phase 2 trainer roster", "Two additional trainers requested for Phase 2."]
@@ -1373,10 +1373,10 @@
 
   /* ---- Activity spans (precomputed density bands) ---- */
   var SPANS = [
-    { lane: "glaukos-contract", start: "2025-11-01", end: "2026-01-16", label: "Contract negotiation" },
-    { lane: "glaukos-rollout", start: "2026-03-01", end: "2026-05-26", label: "Rollout planning" },
-    { lane: "glaukos-rollout", start: "2026-06-01", end: "2026-06-30", label: "Pilot go-live support" },
-    { lane: "glaukos-clinical", start: "2026-01-05", end: "2026-02-18", label: "Clinical data review" },
+    { lane: "northwind-contract", start: "2025-11-01", end: "2026-01-16", label: "Contract negotiation" },
+    { lane: "northwind-rollout", start: "2026-03-01", end: "2026-05-26", label: "Rollout planning" },
+    { lane: "northwind-rollout", start: "2026-06-01", end: "2026-06-30", label: "Pilot go-live support" },
+    { lane: "northwind-clinical", start: "2026-01-05", end: "2026-02-18", label: "Clinical data review" },
     { lane: "family", start: "2025-12-01", end: "2025-12-20", label: "Trip booking flurry" },
     { lane: "family", start: "2026-02-08", end: "2026-02-22", label: "Portugal trip" },
     { lane: "family", start: "2026-06-20", end: "2026-06-28", label: "Lake cabin week" }
@@ -1389,7 +1389,7 @@
     pxPerDay: LEVELS.month.px,
     viewStartPx: 0, // world px (days*pxPerDay) at the left edge of the canvas
     topicLevel: 2, // 0 Everything · 1 Groups · 2 Topics · 3 Subtopics
-    overrides: { glaukos: true }, // per-lane chevron overrides on top of the ladder level
+    overrides: { northwind: true }, // per-lane chevron overrides on top of the ladder level
     focus: null
   };
 
@@ -2414,22 +2414,22 @@
     {
       q: "pilot site pricing agreement",
       camera: { px: LEVELS.week.px, center: "2026-01-11" },
-      focus: "glaukos-contract",
+      focus: "northwind-contract",
       heat: [
-        { lane: "glaukos-contract", start: "2025-11-10", end: "2025-12-15", intensity: 0.25 },
-        { lane: "glaukos-contract", start: "2025-12-15", end: "2026-01-02", intensity: 0.55 },
-        { lane: "glaukos-contract", start: "2026-01-02", end: "2026-01-20", intensity: 1.0 }
+        { lane: "northwind-contract", start: "2025-11-10", end: "2025-12-15", intensity: 0.25 },
+        { lane: "northwind-contract", start: "2025-12-15", end: "2026-01-02", intensity: 0.55 },
+        { lane: "northwind-contract", start: "2026-01-02", end: "2026-01-20", intensity: 1.0 }
       ],
       pins: [
-        { lane: "glaukos-contract", title: "MSA signed" },
-        { lane: "glaukos-contract", title: "Final terms walkthrough" },
-        { lane: "glaukos-contract", title: "Re: MSA effective date" }
+        { lane: "northwind-contract", title: "MSA signed" },
+        { lane: "northwind-contract", title: "Final terms walkthrough" },
+        { lane: "northwind-contract", title: "Re: MSA effective date" }
       ],
       ring: 1,
       answer: {
         text: "Per-site pricing was locked at $4,200/mo in the signed MSA (3-year term, tiered volume discount above 8 sites).",
         prov: "source: email m_9a02b · thread t_4c19 · Jan 16, 2026",
-        wiki: "Glaukos/Contract.md"
+        wiki: "Northwind/Contract.md"
       }
     },
     {
@@ -2437,17 +2437,17 @@
       camera: { px: LEVELS.month.px, center: "2026-09-08" },
       focus: null,
       heat: [
-        { lane: "glaukos-rollout", start: "2026-08-04", end: "2026-09-01", intensity: 0.35 },
-        { lane: "glaukos-rollout", start: "2026-09-01", end: "2026-09-29", intensity: 0.9 }
+        { lane: "northwind-rollout", start: "2026-08-04", end: "2026-09-01", intensity: 0.35 },
+        { lane: "northwind-rollout", start: "2026-09-01", end: "2026-09-29", intensity: 0.9 }
       ],
       pins: [
-        { lane: "glaukos-rollout", title: "Phase 2 go-live" }
+        { lane: "northwind-rollout", title: "Phase 2 go-live" }
       ],
       ring: 1,
       answer: {
         text: "Phase 2 goes live on Sep 15, 2026 — full rollout to the remaining 11 sites, pending the Sep 1 timeline walkthrough.",
         prov: "source: calendar · c_77f1 · Sep 15, 2026",
-        wiki: "Glaukos/Rollout.md"
+        wiki: "Northwind/Rollout.md"
       }
     },
     {
@@ -2467,22 +2467,22 @@
       answer: null
     },
     {
-      q: "glaukos clinical data issues",
+      q: "northwind clinical data issues",
       camera: { px: LEVELS.quarter.px, center: "2026-03-20" },
       focus: null,
       heat: [
-        { lane: "glaukos-clinical", start: "2025-12-01", end: "2025-12-20", intensity: 0.8 },
-        { lane: "glaukos-clinical", start: "2026-01-05", end: "2026-02-18", intensity: 0.4 },
-        { lane: "glaukos-clinical", start: "2026-06-05", end: "2026-07-06", intensity: 0.9 }
+        { lane: "northwind-clinical", start: "2025-12-01", end: "2025-12-20", intensity: 0.8 },
+        { lane: "northwind-clinical", start: "2026-01-05", end: "2026-02-18", intensity: 0.4 },
+        { lane: "northwind-clinical", start: "2026-06-05", end: "2026-07-06", intensity: 0.9 }
       ],
       clusters: [
         { label: "Dec 2025", start: "2025-12-01", end: "2025-12-20" },
         { label: "Jun 2026", start: "2026-06-05", end: "2026-07-06" }
       ],
       pins: [
-        { lane: "glaukos-clinical", title: "Pilot data quality review" },
-        { lane: "glaukos-clinical", title: "Clinical data kickoff" },
-        { lane: "glaukos-clinical", title: "Re: field mapping question" }
+        { lane: "northwind-clinical", title: "Pilot data quality review" },
+        { lane: "northwind-clinical", title: "Clinical data kickoff" },
+        { lane: "northwind-clinical", title: "Re: field mapping question" }
       ],
       ring: 0,
       answer: null

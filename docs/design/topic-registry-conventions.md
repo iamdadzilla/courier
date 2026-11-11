@@ -26,11 +26,11 @@ identity and the page wins for content.
 
 ## Topic IDs
 
-- An ID is a lowercase slug taken from the name at creation: `glaukos`,
-  `glaukos-contract`, `family-travel`.
+- An ID is a lowercase slug taken from the name at creation: `northwind`,
+  `northwind-contract`, `family-travel`.
 - An ID never changes. Renaming a topic changes its name, not its ID, so links
   from wiki pages and events survive.
-- Sub-topics get the parent's slug as a prefix (`glaukos-contract`, not
+- Sub-topics get the parent's slug as a prefix (`northwind-contract`, not
   `contract`), so IDs stay readable and unique without depending on the tree.
   `topic_create` derives a slug from the name alone, so the caller passes the
   prefixed ID explicitly as `topic_id`. A later reparent leaves the ID alone,
@@ -44,16 +44,16 @@ The topic zoom ladder in the interaction spec is the tree depth:
 |---|---|---|
 | Everything | all roots merged | (no row) |
 | Super-groups | root topics | `work`, `personal` |
-| Topics | children of a root | `glaukos`, `courier`, `health` |
-| Sub-topics | grandchildren | `glaukos-contract`, `glaukos-rollout` |
+| Topics | children of a root | `northwind`, `courier`, `health` |
+| Sub-topics | grandchildren | `northwind-contract`, `northwind-rollout` |
 
 - **Decided: the roots** are `work` and `personal`. A third root is cheap to
   add later; splitting a root after backfill is not.
 - **Decided: maximum depth** is three levels (root, topic, sub-topic). A
   fourth level is allowed by the schema but should need a reason.
 - A sub-topic earns its own lane when it has its own arc: a start, decisions,
-  and an end that differ from its siblings'. "Glaukos / Contract" qualifies;
-  "Glaukos / emails from Dana" does not (that is a participant layer).
+  and an end that differ from its siblings'. "Northwind / Contract" qualifies;
+  "Northwind / emails from Dana" does not (that is a participant layer).
 
 ## Minting and merging
 
@@ -63,8 +63,8 @@ The topic zoom ladder in the interaction spec is the tree depth:
 - **Decided: who may mint.** The agent may create sub-topics under an existing
   topic on its own, and must list every topic it created in its run summary.
   New topics directly under a root are proposed to Jim, not created.
-- **Aliases absorb variation.** "Glaukos rollout", "GKOS pilot" and "the
-  Glaukos deployment" become aliases of one topic, not three topics.
+- **Aliases absorb variation.** "Northwind rollout", "NWND pilot" and "the
+  Northwind deployment" become aliases of one topic, not three topics.
 - **Merging is the repair tool.** `topic_merge` moves every event to the
   survivor and keeps the old names as aliases, so old references still resolve.
   The weekly lint pass proposes merges; Jim approves them.
@@ -99,10 +99,10 @@ The topic zoom ladder in the interaction spec is the tree depth:
 
 ```yaml
 ---
-topic_id: glaukos-contract
-title: Glaukos / Contract
-parent: glaukos
-aliases: [Glaukos MSA, GKOS contract]
+topic_id: northwind-contract
+title: Northwind / Contract
+parent: northwind
+aliases: [Northwind MSA, NWND contract]
 status: active
 ---
 ```

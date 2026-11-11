@@ -95,31 +95,31 @@ async def test_write_tools_denied_at_read(env, monkeypatch, tool, args):
 
 async def test_create_list_update_merge_dispatch(env):
     out = await call("topic_create", {
-        "name": "Glaukos", "aliases": '["GLKS"]', "description": "Client",
-        "wiki_path": "Clients/Glaukos.md",
+        "name": "Northwind", "aliases": '["NWND"]', "description": "Client",
+        "wiki_path": "Clients/Northwind.md",
     })
-    assert out["created"] is True and out["aliases"] == ["GLKS"]
-    out = await call("topic_create", {"name": " glaukos "})
-    assert out["created"] is False and out["id"] == "glaukos"
-    await call("topic_create", {"name": "Contract", "parent": "glks"})
+    assert out["created"] is True and out["aliases"] == ["NWND"]
+    out = await call("topic_create", {"name": " northwind "})
+    assert out["created"] is False and out["id"] == "northwind"
+    await call("topic_create", {"name": "Contract", "parent": "nwnd"})
     await call("topic_create", {"name": "Legacy"})
 
     listed = await call("topic_list")
-    assert [t["path"] for t in listed] == ["Glaukos", "Glaukos/Contract", "Legacy"]
-    assert listed[0]["wiki_path"] == "Clients/Glaukos.md"
+    assert [t["path"] for t in listed] == ["Legacy", "Northwind", "Northwind/Contract"]
+    assert listed[0]["wiki_path"] == "Clients/Northwind.md"
 
-    out = await call("topic_update", {"topic": "Glaukos/Contract", "parent": ""})
+    out = await call("topic_update", {"topic": "Northwind/Contract", "parent": ""})
     assert out["path"] == "Contract" and out["updated_fields"] == ["parent_id"]
-    out = await call("topic_update", {"topic": "Contract", "parent": "Glaukos",
+    out = await call("topic_update", {"topic": "Contract", "parent": "Northwind",
                                       "add_aliases": ["MSA"], "status": "archived"})
-    assert out["path"] == "Glaukos/Contract" and out["status"] == "archived"
+    assert out["path"] == "Northwind/Contract" and out["status"] == "archived"
 
-    out = await call("topic_merge", {"source": "Legacy", "into": "glaukos"})
+    out = await call("topic_merge", {"source": "Legacy", "into": "northwind"})
     assert out["merged"] == "legacy" and out["aliases_added"] == 1
-    assert [t["id"] for t in await call("topic_list")] == ["glaukos"]
+    assert [t["id"] for t in await call("topic_list")] == ["northwind"]
     inactive = await call("topic_list", {"include_inactive": True})
     assert {t["id"]: t["status"] for t in inactive} == {
-        "glaukos": "active", "contract": "archived", "legacy": "merged",
+        "northwind": "active", "contract": "archived", "legacy": "merged",
     }
 
 
@@ -135,7 +135,7 @@ async def test_errors_come_back_loud(env):
 
 async def test_tag_email_autofetch_single_batch_call(env):
     _, jmap = env
-    await call("topic_create", {"name": "Glaukos"})
+    await call("topic_create", {"name": "Northwind"})
     jmap.get_emails.return_value = ([
         make_email(id="m1", thread_id="th1", subject="Kickoff", date="2026-03-02T15:00:00Z",
                    from_address="dana@x.com", from_name="Dana", to=["me@y.com"],
@@ -145,10 +145,10 @@ async def test_tag_email_autofetch_single_batch_call(env):
     ], ["missing"])
     out = await call("topic_tag", {"items": [
         {"source": "email", "item_id": "m1",
-         "tags": [{"topic": "Glaukos", "salience": 0.9, "summary": "kickoff"}]},
+         "tags": [{"topic": "Northwind", "salience": 0.9, "summary": "kickoff"}]},
         {"source": "email", "item_id": "m2", "tags": []},
         {"source": "email", "item_id": "missing",
-         "tags": [{"topic": "Glaukos", "salience": 0.5}]},
+         "tags": [{"topic": "Northwind", "salience": 0.5}]},
     ]})
     jmap.get_emails.assert_awaited_once_with(["m1", "m2", "missing"])
     assert (out["succeeded"], out["failed"]) == (2, 1)
@@ -166,10 +166,10 @@ async def test_tag_email_autofetch_single_batch_call(env):
 
 
 async def test_tag_items_json_string_coerced(env):
-    await call("topic_create", {"name": "Glaukos"})
+    await call("topic_create", {"name": "Northwind"})
     items = json.dumps([{
         "source": "meeting", "item_id": "g1", "item_date": "2026-03-04T10:00:00",
-        "title": "Sync", "tags": [{"topic": "Glaukos", "salience": 0.6}],
+        "title": "Sync", "tags": [{"topic": "Northwind", "salience": 0.6}],
         "participants": [{"address": "Dana@X.com", "role": "attendee", "name": "Dana"}],
     }])
     out = await call("topic_tag", {"items": items})
@@ -180,14 +180,14 @@ async def test_tag_items_json_string_coerced(env):
 
 async def test_tag_per_item_failures_reported_and_isolated(env):
     _, jmap = env
-    await call("topic_create", {"name": "Glaukos"})
+    await call("topic_create", {"name": "Northwind"})
     out = await call("topic_tag", {"items": [
         {"source": "calendar", "item_id": "ok1", "item_date": "2026-03-01T10:00:00Z",
-         "title": "Good", "tags": [{"topic": "Glaukos", "salience": 0.5}]},
+         "title": "Good", "tags": [{"topic": "Northwind", "salience": 0.5}]},
         {"source": "calendar", "item_id": "bad-topic", "item_date": "2026-03-01T10:00:00Z",
          "title": "x", "tags": [{"topic": "Nope", "salience": 0.5}]},
         {"source": "calendar", "item_id": "bad-sal", "item_date": "2026-03-01T10:00:00Z",
-         "title": "x", "tags": [{"topic": "Glaukos", "salience": 3}]},
+         "title": "x", "tags": [{"topic": "Northwind", "salience": 3}]},
         {"source": "calendar", "item_id": "no-date", "title": "x", "tags": []},
         {"source": "slack", "item_id": "s1", "tags": []},
         {"source": "email", "item_id": "m1", "title": "nope", "tags": []},
@@ -220,12 +220,12 @@ async def test_tag_per_item_failures_reported_and_isolated(env):
 
 async def test_tag_email_fetch_failure_fails_only_email_items(env):
     _, jmap = env
-    await call("topic_create", {"name": "Glaukos"})
+    await call("topic_create", {"name": "Northwind"})
     jmap.get_emails.side_effect = RuntimeError("503 from JMAP")
     out = await call("topic_tag", {"items": [
         {"source": "email", "item_id": "m1", "tags": []},
         {"source": "meeting", "item_id": "g1", "item_date": "2026-03-01T10:00:00Z",
-         "title": "Sync", "tags": [{"topic": "Glaukos", "salience": 0.5}]},
+         "title": "Sync", "tags": [{"topic": "Northwind", "salience": 0.5}]},
     ]})
     r = {x["item_id"]: x for x in out["results"]}
     assert not r["m1"]["ok"] and "503 from JMAP" in r["m1"]["error"]
@@ -233,11 +233,11 @@ async def test_tag_email_fetch_failure_fails_only_email_items(env):
 
 
 async def test_retag_via_tool_replaces(env):
-    await call("topic_create", {"name": "Glaukos"})
+    await call("topic_create", {"name": "Northwind"})
     await call("topic_create", {"name": "Acme"})
     base = {"source": "calendar", "item_id": "ev", "item_date": "2026-03-01T10:00:00Z",
             "title": "T"}
-    await call("topic_tag", {"items": [{**base, "tags": [{"topic": "Glaukos",
+    await call("topic_tag", {"items": [{**base, "tags": [{"topic": "Northwind",
                                                            "salience": 0.5}]}]})
     await call("topic_tag", {"items": [{**base, "tags": [{"topic": "Acme",
                                                            "salience": 0.5}]}]})
@@ -249,23 +249,23 @@ async def test_retag_via_tool_replaces(env):
 
 
 async def test_timeline_dispatch_filters_and_truncation(env):
-    await call("topic_create", {"name": "Glaukos"})
-    await call("topic_create", {"name": "Contract", "parent": "Glaukos"})
+    await call("topic_create", {"name": "Northwind"})
+    await call("topic_create", {"name": "Contract", "parent": "Northwind"})
     items = [
         {"source": "calendar", "item_id": f"e{i}", "item_date": f"2026-03-0{i}T16:00:00Z",
          "title": f"E{i}", "tags": [{"topic": topic, "salience": sal, "event_type": et}]}
         for i, topic, sal, et in [
-            (1, "Glaukos", 0.2, "meeting"),
-            (2, "Glaukos/Contract", 0.9, "decision"),
-            (3, "Glaukos/Contract", 0.5, "commitment"),
+            (1, "Northwind", 0.2, "meeting"),
+            (2, "Northwind/Contract", 0.9, "decision"),
+            (3, "Northwind/Contract", 0.5, "commitment"),
         ]
     ]
     assert (await call("topic_tag", {"items": items}))["succeeded"] == 3
 
-    tl = await call("topic_timeline", {"topic": "Glaukos", "limit": 2})
+    tl = await call("topic_timeline", {"topic": "Northwind", "limit": 2})
     assert tl["total"] == 3 and tl["truncated"] is True
     assert [e["item_id"] for e in tl["events"]] == ["e1", "e2"]
-    tl = await call("topic_timeline", {"topic": "Glaukos", "include_descendants": False})
+    tl = await call("topic_timeline", {"topic": "Northwind", "include_descendants": False})
     assert [e["item_id"] for e in tl["events"]] == ["e1"]
     tl = await call("topic_timeline", {"event_types": '["decision", "commitment"]',
                                        "min_salience": 0.6})

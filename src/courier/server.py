@@ -1858,7 +1858,7 @@ TOOLS = [
                 },
                 "topic_id": {
                     "type": "string",
-                    "description": "Explicit permanent id (lowercase slug, e.g. 'glaukos-2').",
+                    "description": "Explicit permanent id (lowercase slug, e.g. 'northwind-2').",
                 },
             },
             "required": ["name"],

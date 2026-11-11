@@ -53,32 +53,32 @@ def test_tables_live_in_state_db_and_are_multi_account_keyed(store, idx):
 
 
 def test_schema_init_is_idempotent(store, idx):
-    idx.create_topic(A, "Glaukos")
+    idx.create_topic(A, "Northwind")
     again = TopicIndex(store.connection)
-    assert [t["id"] for t in again.list_topics(A)] == ["glaukos"]
+    assert [t["id"] for t in again.list_topics(A)] == ["northwind"]
 
 
 # ── Creation ────────────────────────────────────────────────────────
 
 
 def test_slugify():
-    assert slugify("Glaukos  Contract!") == "glaukos-contract"
+    assert slugify("Northwind  Contract!") == "northwind-contract"
     assert slugify("Café Société") == "cafe-societe"
     assert slugify("日本") == ""
 
 
 def test_create_derives_slug_and_stores_trimmed_name(idx):
-    t = idx.create_topic(A, "  Glaukos   Contract ")
+    t = idx.create_topic(A, "  Northwind   Contract ")
     assert t["created"] is True
-    assert t["id"] == "glaukos-contract"
-    assert t["name"] == "Glaukos Contract"
-    assert t["path"] == "Glaukos Contract"
+    assert t["id"] == "northwind-contract"
+    assert t["name"] == "Northwind Contract"
+    assert t["path"] == "Northwind Contract"
     assert t["status"] == "active"
 
 
 def test_create_is_idempotent_on_normalized_sibling_name(idx):
-    first = idx.create_topic(A, "Glaukos", description="orig")
-    again = idx.create_topic(A, "  GLAUKOS ", description="ignored", aliases=["G"])
+    first = idx.create_topic(A, "Northwind", description="orig")
+    again = idx.create_topic(A, "  NORTHWIND ", description="ignored", aliases=["G"])
     assert again["created"] is False
     assert again["id"] == first["id"]
     assert again["description"] == "orig"
@@ -86,13 +86,13 @@ def test_create_is_idempotent_on_normalized_sibling_name(idx):
 
 
 def test_create_idempotent_hit_with_conflicting_topic_id_errors(idx):
-    idx.create_topic(A, "Glaukos")
-    with pytest.raises(TopicError, match="already exists here with id 'glaukos'"):
-        idx.create_topic(A, "glaukos", topic_id="other")
+    idx.create_topic(A, "Northwind")
+    with pytest.raises(TopicError, match="already exists here with id 'northwind'"):
+        idx.create_topic(A, "northwind", topic_id="other")
 
 
 def test_derived_slug_collision_asks_for_explicit_id(idx):
-    idx.create_topic(A, "Contract", parent=idx.create_topic(A, "Glaukos")["id"])
+    idx.create_topic(A, "Contract", parent=idx.create_topic(A, "Northwind")["id"])
     idx.create_topic(A, "Acme")
     with pytest.raises(TopicError, match="Pass an explicit topic_id"):
         idx.create_topic(A, "Contract", parent="Acme")
@@ -122,9 +122,9 @@ def test_name_validation(idx):
 
 
 def test_same_name_allowed_under_different_parents(idx):
-    idx.create_topic(A, "Glaukos")
+    idx.create_topic(A, "Northwind")
     idx.create_topic(A, "Acme")
-    idx.create_topic(A, "Contract", parent="Glaukos")
+    idx.create_topic(A, "Contract", parent="Northwind")
     t = idx.create_topic(A, "contract", parent="Acme", topic_id="acme-contract")
     assert t["created"] is True
 
@@ -138,26 +138,26 @@ def test_parent_must_resolve(idx):
 
 
 def test_aliases_unique_across_account(idx):
-    idx.create_topic(A, "Glaukos", aliases=["GLKS", "glaukos corp"])
-    with pytest.raises(TopicError, match="already belongs to topic 'Glaukos'"):
-        idx.create_topic(A, "Other", aliases=["  glks "])
+    idx.create_topic(A, "Northwind", aliases=["NWND", "northwind corp"])
+    with pytest.raises(TopicError, match="already belongs to topic 'Northwind'"):
+        idx.create_topic(A, "Other", aliases=["  nwnd "])
     # No partial write from the refused create.
-    assert [t["id"] for t in idx.list_topics(A)] == ["glaukos"]
+    assert [t["id"] for t in idx.list_topics(A)] == ["northwind"]
 
 
 def test_aliases_are_per_account(idx):
-    idx.create_topic(A, "Glaukos", aliases=["GLKS"])
-    idx.create_topic(B, "Other", aliases=["GLKS"])
-    assert idx.resolve(B, "glks") == "other"
+    idx.create_topic(A, "Northwind", aliases=["NWND"])
+    idx.create_topic(B, "Other", aliases=["NWND"])
+    assert idx.resolve(B, "nwnd") == "other"
 
 
 def test_update_add_and_remove_aliases(idx):
-    idx.create_topic(A, "Glaukos", aliases=["GLKS"])
-    t = idx.update_topic(A, "Glaukos", add_aliases=["G Corp"], remove_aliases=["glks"])
+    idx.create_topic(A, "Northwind", aliases=["NWND"])
+    t = idx.update_topic(A, "Northwind", add_aliases=["G Corp"], remove_aliases=["nwnd"])
     assert t["aliases"] == ["G Corp"]
     assert set(t["updated_fields"]) == {"add_aliases", "remove_aliases"}
     with pytest.raises(TopicError, match="is not an alias of"):
-        idx.update_topic(A, "Glaukos", remove_aliases=["nope"])
+        idx.update_topic(A, "Northwind", remove_aliases=["nope"])
 
 
 def test_alias_with_slash_refused(idx):
@@ -170,20 +170,20 @@ def test_alias_with_slash_refused(idx):
 
 @pytest.fixture
 def tree(idx):
-    idx.create_topic(A, "Glaukos", aliases=["GLKS"])
-    idx.create_topic(A, "Contract", parent="Glaukos", topic_id="glaukos-contract")
+    idx.create_topic(A, "Northwind", aliases=["NWND"])
+    idx.create_topic(A, "Contract", parent="Northwind", topic_id="northwind-contract")
     idx.create_topic(A, "Acme")
     idx.create_topic(A, "Contract", parent="Acme", topic_id="acme-contract")
-    idx.create_topic(A, "Rollout", parent="Glaukos")
+    idx.create_topic(A, "Rollout", parent="Northwind")
     return idx
 
 
 def test_resolve_by_id_name_alias_path(tree):
-    assert tree.resolve(A, "glaukos") == "glaukos"
-    assert tree.resolve(A, "  GLAUKOS ") == "glaukos"
-    assert tree.resolve(A, "glks") == "glaukos"
-    assert tree.resolve(A, "Glaukos/Contract") == "glaukos-contract"
-    assert tree.resolve(A, "glaukos /  contract") == "glaukos-contract"
+    assert tree.resolve(A, "northwind") == "northwind"
+    assert tree.resolve(A, "  NORTHWIND ") == "northwind"
+    assert tree.resolve(A, "nwnd") == "northwind"
+    assert tree.resolve(A, "Northwind/Contract") == "northwind-contract"
+    assert tree.resolve(A, "northwind /  contract") == "northwind-contract"
     assert tree.resolve(A, "Rollout") == "rollout"
 
 
@@ -192,35 +192,35 @@ def test_resolve_ambiguous_name_lists_paths(tree):
         tree.resolve(A, "contract ")
     msg = str(exc.value)
     assert "ambiguous" in msg
-    assert "Acme/Contract" in msg and "Glaukos/Contract" in msg
+    assert "Acme/Contract" in msg and "Northwind/Contract" in msg
 
 
 def test_resolve_no_match_names_closest_and_never_creates(tree):
     with pytest.raises(TopicError) as exc:
-        tree.resolve(A, "Glaukoss")
-    assert "Closest" in str(exc.value) and "Glaukos" in str(exc.value)
+        tree.resolve(A, "Northwinds")
+    assert "Closest" in str(exc.value) and "Northwind" in str(exc.value)
     assert "never created implicitly" in str(exc.value)
     with pytest.raises(TopicError, match="No path matches"):
-        tree.resolve(A, "Glaukos/Nope")
+        tree.resolve(A, "Northwind/Nope")
     assert len(tree.list_topics(A)) == 5
 
 
 def test_resolve_path_must_start_at_root(tree):
-    tree.create_topic(A, "Clause 7", parent="Glaukos/Contract")
-    assert tree.resolve(A, "Glaukos/Contract/Clause 7") == "clause-7"
+    tree.create_topic(A, "Clause 7", parent="Northwind/Contract")
+    assert tree.resolve(A, "Northwind/Contract/Clause 7") == "clause-7"
     with pytest.raises(TopicError, match="No path matches"):
         tree.resolve(A, "Contract/Clause 7")
 
 
 def test_resolve_follows_merge_chain(tree):
-    tree.create_topic(A, "Glaukos Old", aliases=["gold"])
-    tree.create_topic(A, "Glaukos Older")
-    tree.merge(A, "Glaukos Older", into="Glaukos Old")
-    tree.merge(A, "Glaukos Old", into="Glaukos")
-    assert tree.resolve(A, "glaukos-older") == "glaukos"   # stale id, 2 hops
-    assert tree.resolve(A, "glaukos-old") == "glaukos"
-    assert tree.resolve(A, "Glaukos Old") == "glaukos"     # name → alias of survivor
-    assert tree.resolve(A, "gold") == "glaukos"            # source alias carried
+    tree.create_topic(A, "Northwind Old", aliases=["gold"])
+    tree.create_topic(A, "Northwind Older")
+    tree.merge(A, "Northwind Older", into="Northwind Old")
+    tree.merge(A, "Northwind Old", into="Northwind")
+    assert tree.resolve(A, "northwind-older") == "northwind"   # stale id, 2 hops
+    assert tree.resolve(A, "northwind-old") == "northwind"
+    assert tree.resolve(A, "Northwind Old") == "northwind"     # name → alias of survivor
+    assert tree.resolve(A, "gold") == "northwind"            # source alias carried
 
 
 def test_resolve_rejects_non_string(tree):
@@ -235,7 +235,7 @@ def test_resolve_rejects_non_string(tree):
 
 def test_update_rename_keeps_id(tree):
     t = tree.update_topic(A, "Rollout", name="Rollout 2026")
-    assert t["id"] == "rollout" and t["path"] == "Glaukos/Rollout 2026"
+    assert t["id"] == "rollout" and t["path"] == "Northwind/Rollout 2026"
 
 
 def test_update_sibling_name_clash_refused(tree):
@@ -252,15 +252,15 @@ def test_update_move_and_move_to_root(tree):
 
 def test_update_move_into_clash_refused(tree):
     with pytest.raises(TopicError, match="already exists under that parent"):
-        tree.update_topic(A, "acme-contract", parent="Glaukos")
+        tree.update_topic(A, "acme-contract", parent="Northwind")
 
 
 def test_parent_cycles_rejected(tree):
     with pytest.raises(TopicError, match="own parent"):
-        tree.update_topic(A, "Glaukos", parent="glaukos")
-    tree.create_topic(A, "Clause", parent="Glaukos/Contract")
+        tree.update_topic(A, "Northwind", parent="northwind")
+    tree.create_topic(A, "Clause", parent="Northwind/Contract")
     with pytest.raises(TopicError, match="cycle"):
-        tree.update_topic(A, "Glaukos", parent="clause")
+        tree.update_topic(A, "Northwind", parent="clause")
 
 
 def test_update_status_only_active_or_archived(tree):
@@ -285,26 +285,26 @@ def test_update_description_and_wiki_path(tree):
 
 def test_tag_item_writes_item_events_participants(tree, store):
     out = _tag(tree, "ev1", [
-        {"topic": "Glaukos/Contract", "salience": 0.9, "summary": "Kickoff"},
-        {"topic": "glks", "salience": 0.4, "event_type": "decision"},
+        {"topic": "Northwind/Contract", "salience": 0.9, "summary": "Kickoff"},
+        {"topic": "nwnd", "salience": 0.4, "event_type": "decision"},
     ], participants=[
         {"address": "Dana@Example.com", "role": "organizer", "name": "Dana Whitfield"},
         {"address": "me@example.com", "role": "attendee"},
     ], thread_id="t-1")
     assert out["events"] == 2 and out["participants"] == 2
-    assert out["topics"] == ["glaukos", "glaukos-contract"]
+    assert out["topics"] == ["northwind", "northwind-contract"]
     rows = store.connection.execute(
         "SELECT address FROM timeline_participants ORDER BY address").fetchall()
     assert [r[0] for r in rows] == ["dana@example.com", "me@example.com"]
     ev = {e["topic"]["id"]: e for e in tree.timeline(A)["events"]}
-    assert ev["glaukos-contract"]["event_type"] == "meeting"  # calendar default
-    assert ev["glaukos"]["event_type"] == "decision"
-    assert ev["glaukos-contract"]["thread_id"] == "t-1"
-    assert ev["glaukos-contract"]["summary"] == "Kickoff"
+    assert ev["northwind-contract"]["event_type"] == "meeting"  # calendar default
+    assert ev["northwind"]["event_type"] == "decision"
+    assert ev["northwind-contract"]["thread_id"] == "t-1"
+    assert ev["northwind-contract"]["summary"] == "Kickoff"
 
 
 def test_retag_replaces_everything(tree, store):
-    _tag(tree, "ev1", [{"topic": "Glaukos", "salience": 0.9}],
+    _tag(tree, "ev1", [{"topic": "Northwind", "salience": 0.9}],
          participants=[{"address": "a@x.com", "role": "attendee"}], title="Old")
     _tag(tree, "ev1", [{"topic": "Acme", "salience": 0.2}], title="New")
     tl = tree.timeline(A)
@@ -315,7 +315,7 @@ def test_retag_replaces_everything(tree, store):
 
 
 def test_empty_tags_records_item_without_events(tree, store):
-    _tag(tree, "ev1", [{"topic": "Glaukos", "salience": 0.9}])
+    _tag(tree, "ev1", [{"topic": "Northwind", "salience": 0.9}])
     out = _tag(tree, "ev1", [])
     assert out["events"] == 0
     items = store.connection.execute("SELECT item_id FROM timeline_items").fetchall()
@@ -326,12 +326,12 @@ def test_empty_tags_records_item_without_events(tree, store):
 @pytest.mark.parametrize("sal", [-0.01, 1.01, "0.5", True, float("nan")])
 def test_salience_bounds_and_type(tree, sal):
     with pytest.raises(TopicError, match="salience"):
-        _tag(tree, "ev1", [{"topic": "Glaukos", "salience": sal}])
+        _tag(tree, "ev1", [{"topic": "Northwind", "salience": sal}])
 
 
 @pytest.mark.parametrize("sal", [0, 0.0, 1, 1.0])
 def test_salience_inclusive_bounds(tree, sal):
-    assert _tag(tree, "ev1", [{"topic": "Glaukos", "salience": sal}])["events"] == 1
+    assert _tag(tree, "ev1", [{"topic": "Northwind", "salience": sal}])["events"] == 1
 
 
 @pytest.mark.parametrize("bad,match", [
@@ -339,17 +339,17 @@ def test_salience_inclusive_bounds(tree, sal):
     ({"item_id": ""}, "item_id"),
     ({"date": "not a date"}, "unparseable"),
     ({"tags": [{"topic": "Nope", "salience": 0.5}]}, r"tags\[0\]: No topic matches"),
-    ({"tags": [{"topic": "Glaukos", "salience": 0.5, "event_type": "lunch"}]}, "event_type"),
-    ({"tags": [{"topic": "Glaukos"}]}, "missing 'salience'"),
+    ({"tags": [{"topic": "Northwind", "salience": 0.5, "event_type": "lunch"}]}, "event_type"),
+    ({"tags": [{"topic": "Northwind"}]}, "missing 'salience'"),
     ({"tags": [{"salience": 0.5}]}, "missing 'topic'"),
-    ({"tags": [{"topic": "Glaukos", "salience": 0.5, "salence": 1}]}, "unknown keys"),
-    ({"tags": [{"topic": "Glaukos", "salience": 0.5, "occurred_at": "soon"}]}, "occurred_at"),
+    ({"tags": [{"topic": "Northwind", "salience": 0.5, "salence": 1}]}, "unknown keys"),
+    ({"tags": [{"topic": "Northwind", "salience": 0.5, "occurred_at": "soon"}]}, "occurred_at"),
     ({"participants": [{"address": "a@x", "role": "bcc"}]}, "role must be one of"),
     ({"participants": [{"address": "", "role": "to"}]}, "address"),
 ])
 def test_validation_errors_write_nothing(tree, store, bad, match):
     _tag(tree, "ev1", [{"topic": "Acme", "salience": 0.3}], title="Kept")
-    kwargs = {"tags": [{"topic": "Glaukos", "salience": 0.5}]}
+    kwargs = {"tags": [{"topic": "Northwind", "salience": 0.5}]}
     if "item_id" in bad:
         item_id = bad.pop("item_id")
     else:
@@ -364,14 +364,14 @@ def test_validation_errors_write_nothing(tree, store, bad, match):
 
 def test_duplicate_tag_within_item_refused(tree):
     with pytest.raises(TopicError, match="duplicates an earlier tag"):
-        _tag(tree, "ev1", [{"topic": "Glaukos", "salience": 0.5},
-                           {"topic": "glks", "salience": 0.7}])
+        _tag(tree, "ev1", [{"topic": "Northwind", "salience": 0.5},
+                           {"topic": "nwnd", "salience": 0.7}])
 
 
 def test_naive_dates_use_local_tz_offsets_honored(tree, store):
     _tag(tree, "ev1", [
-        {"topic": "Glaukos", "salience": 0.5},
-        {"topic": "Glaukos", "salience": 0.5, "event_type": "commitment",
+        {"topic": "Northwind", "salience": 0.5},
+        {"topic": "Northwind", "salience": 0.5, "event_type": "commitment",
          "occurred_at": "2026-04-01T09:00:00-04:00"},
     ], date="2026-03-01T10:00:00", local_tz=CHI)
     rows = store.connection.execute(
@@ -388,81 +388,81 @@ def test_naive_dates_use_local_tz_offsets_honored(tree, store):
 
 
 def test_merge_moves_events_and_collapses_collisions(tree):
-    tree.create_topic(A, "Glaukos Legacy", aliases=["GL"])
+    tree.create_topic(A, "Northwind Legacy", aliases=["GL"])
     # ev1: both topics, same key → collision; legacy has higher salience + empty summary
     _tag(tree, "ev1", [
-        {"topic": "Glaukos", "salience": 0.3, "summary": "target summary"},
-        {"topic": "Glaukos Legacy", "salience": 0.8},
+        {"topic": "Northwind", "salience": 0.3, "summary": "target summary"},
+        {"topic": "Northwind Legacy", "salience": 0.8},
     ])
     # ev2: collision where target wins on salience but has empty summary
     _tag(tree, "ev2", [
-        {"topic": "Glaukos", "salience": 0.9},
-        {"topic": "Glaukos Legacy", "salience": 0.1, "summary": "legacy summary"},
+        {"topic": "Northwind", "salience": 0.9},
+        {"topic": "Northwind Legacy", "salience": 0.1, "summary": "legacy summary"},
     ])
     # ev3: only legacy → moved
-    _tag(tree, "ev3", [{"topic": "Glaukos Legacy", "salience": 0.5}])
-    out = tree.merge(A, "Glaukos Legacy", into="Glaukos")
+    _tag(tree, "ev3", [{"topic": "Northwind Legacy", "salience": 0.5}])
+    out = tree.merge(A, "Northwind Legacy", into="Northwind")
     assert out["events_moved"] == 1
     assert out["events_collapsed"] == 2
     assert out["aliases_added"] == 2
-    assert sorted(out["aliases_added_names"]) == ["GL", "Glaukos Legacy"]
-    ev = {e["item_id"]: e for e in tree.timeline(A, topic="glaukos",
+    assert sorted(out["aliases_added_names"]) == ["GL", "Northwind Legacy"]
+    ev = {e["item_id"]: e for e in tree.timeline(A, topic="northwind",
                                                    include_descendants=False)["events"]}
     assert set(ev) == {"ev1", "ev2", "ev3"}
     assert (ev["ev1"]["salience"], ev["ev1"]["summary"]) == (0.8, "target summary")
     assert (ev["ev2"]["salience"], ev["ev2"]["summary"]) == (0.9, "legacy summary")
     legacy = [t for t in tree.list_topics(A, include_inactive=True)
-              if t["id"] == "glaukos-legacy"][0]
-    assert legacy["status"] == "merged" and legacy["merged_into"] == "glaukos"
+              if t["id"] == "northwind-legacy"][0]
+    assert legacy["status"] == "merged" and legacy["merged_into"] == "northwind"
     assert legacy["event_count"] == 0
-    assert "glaukos-legacy" not in [t["id"] for t in tree.list_topics(A)]
+    assert "northwind-legacy" not in [t["id"] for t in tree.list_topics(A)]
 
 
 def test_merge_reparents_children(tree):
-    tree.create_topic(A, "Glaukos Legacy")
-    tree.create_topic(A, "Pricing", parent="Glaukos Legacy")
-    out = tree.merge(A, "Glaukos Legacy", into="Glaukos")
+    tree.create_topic(A, "Northwind Legacy")
+    tree.create_topic(A, "Pricing", parent="Northwind Legacy")
+    out = tree.merge(A, "Northwind Legacy", into="Northwind")
     assert out["children_reparented"] == 1
-    assert tree.resolve(A, "Glaukos/Pricing") == "pricing"
+    assert tree.resolve(A, "Northwind/Pricing") == "pricing"
 
 
 def test_merge_child_name_clash_refused_atomically(tree):
-    tree.create_topic(A, "Glaukos Legacy")
-    tree.create_topic(A, "Contract", parent="Glaukos Legacy", topic_id="legacy-contract")
+    tree.create_topic(A, "Northwind Legacy")
+    tree.create_topic(A, "Contract", parent="Northwind Legacy", topic_id="legacy-contract")
     with pytest.raises(TopicError, match="Merge or rename those children first"):
-        tree.merge(A, "Glaukos Legacy", into="Glaukos")
-    assert tree.get_topic(A, "glaukos-legacy")["status"] == "active"
+        tree.merge(A, "Northwind Legacy", into="Northwind")
+    assert tree.get_topic(A, "northwind-legacy")["status"] == "active"
 
 
 def test_merge_child_into_parent_allowed(tree):
-    tree.create_topic(A, "Clause", parent="Glaukos/Contract")
-    _tag(tree, "ev1", [{"topic": "Glaukos/Contract", "salience": 0.5}])
-    out = tree.merge(A, "Glaukos/Contract", into="Glaukos")
+    tree.create_topic(A, "Clause", parent="Northwind/Contract")
+    _tag(tree, "ev1", [{"topic": "Northwind/Contract", "salience": 0.5}])
+    out = tree.merge(A, "Northwind/Contract", into="Northwind")
     assert out["events_moved"] == 1
-    assert tree.resolve(A, "Glaukos/Clause") == "clause"
+    assert tree.resolve(A, "Northwind/Clause") == "clause"
 
 
 def test_merge_refusals(tree):
     with pytest.raises(TopicError, match="into itself"):
-        tree.merge(A, "Glaukos", into="glks")
+        tree.merge(A, "Northwind", into="nwnd")
     with pytest.raises(TopicError, match="own descendants"):
-        tree.merge(A, "Glaukos", into="Glaukos/Contract")
+        tree.merge(A, "Northwind", into="Northwind/Contract")
     with pytest.raises(TopicError, match="No topic matches"):
-        tree.merge(A, "Nope", into="Glaukos")
+        tree.merge(A, "Nope", into="Northwind")
 
 
 def test_merge_source_name_already_alias_elsewhere_is_reported(tree):
     tree.create_topic(A, "Legacy")
     tree.update_topic(A, "Acme", add_aliases=["legacy"])  # alias held by Acme
     # 'legacy' now ambiguous by bare name; use ids.
-    out = tree.merge(A, "legacy", into="glaukos")
+    out = tree.merge(A, "legacy", into="northwind")
     assert out["aliases_skipped"] and out["aliases_skipped"][0]["alias"] == "Legacy"
-    assert tree.resolve(A, "legacy") == "glaukos"  # exact id wins, follows chain
+    assert tree.resolve(A, "legacy") == "northwind"  # exact id wins, follows chain
 
 
 def test_merge_is_one_transaction(tree, monkeypatch):
-    tree.create_topic(A, "Glaukos Legacy", aliases=["GL"])
-    _tag(tree, "ev1", [{"topic": "Glaukos Legacy", "salience": 0.5}])
+    tree.create_topic(A, "Northwind Legacy", aliases=["GL"])
+    _tag(tree, "ev1", [{"topic": "Northwind Legacy", "salience": 0.5}])
     # Fail a write late in the merge (after events + aliases have moved).
     conn = tree._conn
 
@@ -483,12 +483,12 @@ def test_merge_is_one_transaction(tree, monkeypatch):
 
     monkeypatch.setattr(tree, "_conn", FailLate())
     with pytest.raises(RuntimeError, match="disk full"):
-        tree.merge(A, "Glaukos Legacy", into="Glaukos")
+        tree.merge(A, "Northwind Legacy", into="Northwind")
     monkeypatch.setattr(tree, "_conn", conn)
     # Rolled back: event still on legacy, alias still on legacy, still active.
-    assert _ids(tree.timeline(A)) == [("ev1", "glaukos-legacy")]
-    assert tree.get_topic(A, "glaukos-legacy")["aliases"] == ["GL"]
-    assert tree.get_topic(A, "glaukos-legacy")["status"] == "active"
+    assert _ids(tree.timeline(A)) == [("ev1", "northwind-legacy")]
+    assert tree.get_topic(A, "northwind-legacy")["aliases"] == ["GL"]
+    assert tree.get_topic(A, "northwind-legacy")["status"] == "active"
 
 
 # ── Timeline ────────────────────────────────────────────────────────
@@ -496,11 +496,11 @@ def test_merge_is_one_transaction(tree, monkeypatch):
 
 @pytest.fixture
 def populated(tree):
-    _tag(tree, "e1", [{"topic": "Glaukos", "salience": 0.2}],
+    _tag(tree, "e1", [{"topic": "Northwind", "salience": 0.2}],
          date="2026-01-10T12:00:00Z", title="Jan",
          participants=[{"address": "dana@whitfield.com", "role": "organizer",
                         "name": "Dana Whitfield"}])
-    _tag(tree, "e2", [{"topic": "Glaukos/Contract", "salience": 0.8,
+    _tag(tree, "e2", [{"topic": "Northwind/Contract", "salience": 0.8,
                        "event_type": "decision"}],
          date="2026-02-10T12:00:00Z", title="Feb",
          participants=[{"address": "bob@acme.com", "role": "attendee", "name": "Bob Ü"}])
@@ -516,7 +516,7 @@ def test_timeline_all_ordered_ascending(populated):
     assert [e["item_id"] for e in tl["events"]] == ["e1", "e2", "e3", "e4"]
     assert tl["total"] == 4 and tl["truncated"] is False and tl["topic"] is None
     e2 = tl["events"][1]
-    assert e2["topic"] == {"id": "glaukos-contract", "path": "Glaukos/Contract"}
+    assert e2["topic"] == {"id": "northwind-contract", "path": "Northwind/Contract"}
     assert e2["title"] == "Feb" and e2["source"] == "calendar"
 
 
@@ -526,10 +526,10 @@ def test_timeline_local_time_output(populated):
 
 
 def test_timeline_topic_with_and_without_descendants(populated):
-    tl = populated.timeline(A, topic="Glaukos")
-    assert tl["topic"] == {"id": "glaukos", "path": "Glaukos"}
+    tl = populated.timeline(A, topic="Northwind")
+    assert tl["topic"] == {"id": "northwind", "path": "Northwind"}
     assert [e["item_id"] for e in tl["events"]] == ["e1", "e2", "e3"]
-    tl = populated.timeline(A, topic="Glaukos", include_descendants=False)
+    tl = populated.timeline(A, topic="Northwind", include_descendants=False)
     assert [e["item_id"] for e in tl["events"]] == ["e1"]
 
 
@@ -581,7 +581,7 @@ def test_timeline_archived_excluded_unless_requested(populated):
     populated.update_topic(A, "Rollout", status="archived")
     assert "e3" not in [e["item_id"] for e in populated.timeline(A)["events"]]
     assert "e3" not in [e["item_id"] for e in
-                        populated.timeline(A, topic="Glaukos")["events"]]
+                        populated.timeline(A, topic="Northwind")["events"]]
     assert [e["item_id"] for e in populated.timeline(A, topic="Rollout")["events"]] == ["e3"]
 
 
@@ -603,10 +603,10 @@ def test_timeline_unknown_topic_errors(populated):
 
 def test_list_topics_counts_and_bounds(populated):
     rows = {t["id"]: t for t in populated.list_topics(A, local_tz=CHI)}
-    assert rows["glaukos"]["event_count"] == 1
-    assert rows["glaukos"]["aliases"] == ["GLKS"]
-    assert rows["glaukos"]["first_occurred_at"] == "2026-01-10T06:00:00-06:00"
-    assert rows["glaukos-contract"]["path"] == "Glaukos/Contract"
+    assert rows["northwind"]["event_count"] == 1
+    assert rows["northwind"]["aliases"] == ["NWND"]
+    assert rows["northwind"]["first_occurred_at"] == "2026-01-10T06:00:00-06:00"
+    assert rows["northwind-contract"]["path"] == "Northwind/Contract"
     assert rows["acme-contract"]["event_count"] == 0
     assert rows["acme-contract"]["first_occurred_at"] is None
 
@@ -621,9 +621,9 @@ def test_list_topics_inactive_toggle(populated):
 
 
 def test_accounts_are_isolated(idx):
-    idx.create_topic(A, "Glaukos")
-    idx.create_topic(B, "Glaukos")  # same slug, other account: fine
-    _tag(idx, "ev1", [{"topic": "Glaukos", "salience": 0.5}], account=A)
+    idx.create_topic(A, "Northwind")
+    idx.create_topic(B, "Northwind")  # same slug, other account: fine
+    _tag(idx, "ev1", [{"topic": "Northwind", "salience": 0.5}], account=A)
     _tag(idx, "ev1", [], account=B)
     assert idx.timeline(A)["total"] == 1
     assert idx.timeline(B)["total"] == 0
@@ -631,8 +631,8 @@ def test_accounts_are_isolated(idx):
     idx.create_topic(A, "Acme")
     with pytest.raises(TopicError, match="No topic matches"):
         idx.resolve(B, "Acme")
-    idx.merge(A, "Acme", into="Glaukos")
-    assert idx.get_topic(B, "glaukos")["aliases"] == []
+    idx.merge(A, "Acme", into="Northwind")
+    assert idx.get_topic(B, "northwind")["aliases"] == []
 
 
 # ── Shared normalization (one implementation for mailboxes and topics) ──

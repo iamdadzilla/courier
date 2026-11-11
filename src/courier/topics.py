@@ -463,7 +463,7 @@ class TopicIndex:
             if not isinstance(topic_id, str) or not _SLUG_RE.match(topic_id):
                 raise TopicError(
                     f"topic_id {topic_id!r} must be a lowercase slug: "
-                    "letters a-z, digits, single hyphens (e.g. 'glaukos-contract')."
+                    "letters a-z, digits, single hyphens (e.g. 'northwind-contract')."
                 )
             tid = topic_id
             if tid in by_id:

@@ -14,8 +14,8 @@ The matrix has two orthogonal zoom axes. They are separate controls over separat
 
 1. **Everything.** A single "life" lane. Only the highest-salience markers across all topics appear — the year's biggest decisions, initiations, and milestones, regardless of which topic owns them. This is the widest possible answer to "what has been going on."
 2. **Super-groups.** A handful of lanes such as Work and Personal, defined as the roots of the topic registry's hierarchy. Each super-group lane aggregates every descendant topic's events, salience-gated as usual.
-3. **Top-level topics.** One lane per registry topic — Glaukos, Courier, Family & Travel. This is the default working level and roughly what the v1 mockup showed.
-4. **Sub-topic lanes.** Expanded children — Glaukos splits into Contract, Rollout, Clinical Data.
+3. **Top-level topics.** One lane per registry topic — Northwind, Courier, Family & Travel. This is the default working level and roughly what the v1 mockup showed.
+4. **Sub-topic lanes.** Expanded children — Northwind splits into Contract, Rollout, Clinical Data.
 
 Zooming out on the topic axis *merges* lanes and re-aggregates their events into the parent lane; zooming in splits them. Merging is not hiding: a merged lane's points are the union of its children's points, re-gated by salience at the current time level, so stepping the ladder up never loses a high-salience event — it just reassigns it to a coarser lane.
 
@@ -29,11 +29,11 @@ The gesture design goal is symmetry: time zoom and topic zoom should feel like t
 
 **Topic zoom:** a distinct gesture that steps the ladder. Two candidates, flagged as an open question below: pinch/wheel over the lane sidebar (spatially scoped — you zoom the axis by gesturing on the axis), or shift+wheel anywhere over the canvas (chorded — no pointer travel required). Either way the gesture steps between Everything, super-groups, top-level topics, and sub-topics, with merge/split animations making the re-aggregation legible.
 
-**Chevrons** on individual lanes remain as manual per-lane overrides. The ladder sets the global level; a chevron expands or collapses one lane independently of it. This matters because real use is heterogeneous — you often want Glaukos split into sub-lanes while everything else stays coarse.
+**Chevrons** on individual lanes remain as manual per-lane overrides. The ladder sets the global level; a chevron expands or collapses one lane independently of it. This matters because real use is heterogeneous — you often want Northwind split into sub-lanes while everything else stays coarse.
 
 **Click a lane name** to enter focus mode: that topic's lane expands to fill the vertical space, its sub-lanes open, and other lanes compress to thin context strips rather than disappearing.
 
-**Breadcrumb:** a persistent breadcrumb in the chrome shows current position on *both* ladders — e.g. `Work › Glaukos › Contract` on the topic axis, `2026 › Q2 › May` on the time axis. It is the answer to "where am I," and each segment is clickable to jump to that level.
+**Breadcrumb:** a persistent breadcrumb in the chrome shows current position on *both* ladders — e.g. `Work › Northwind › Contract` on the topic axis, `2026 › Q2 › May` on the time axis. It is the answer to "where am I," and each segment is clickable to jump to that level.
 
 **Esc** walks back up: it exits focus mode, then steps the topic ladder outward, then widens time — one reversal per press, in that order. Esc never does nothing; it always moves toward the widest view.
 
@@ -67,7 +67,7 @@ The search lens is not a one-off feature — it's the first instance of a genera
 
 Every layer, saved or ephemeral, renders through the identical primitives the search section already specified — heat bands, pins, dimming, the synchronized rail. Parametric layers add nothing to the renderer that search didn't already force; search was the design pressure, and layers are the payoff for having built the primitives general.
 
-Composition semantics for v1 are deliberately minimal: one primary layer active at a time, plus dimming of everything outside it. Layer composition — activating two layers and highlighting their intersection ("commitments I made *on Glaukos*") — is deferred; it's the obviously desirable v2 feature, and the open question below flags what it needs.
+Composition semantics for v1 are deliberately minimal: one primary layer active at a time, plus dimming of everything outside it. Layer composition — activating two layers and highlighting their intersection ("commitments I made *on Northwind*") — is deferred; it's the obviously desirable v2 feature, and the open question below flags what it needs.
 
 Two features fall out of the metaphor almost for free, and belong in this section because they are layers in all but name.
 
