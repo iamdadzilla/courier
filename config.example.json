@@ -1,12 +1,13 @@
 {
   "default_account": "fastmail",
+  "trust_level": "file",
   "accounts": {
     "fastmail": {
       "provider": "fastmail",
       "api_token": "REPLACE_WITH_JMAP_API_TOKEN",
       "app_password": "REPLACE_WITH_CALDAV_APP_PASSWORD",
       "username": "you@example.com",
-      "timezone": "America/Chicago"
+      "timezone": "America/New_York"
     }
   }
 }

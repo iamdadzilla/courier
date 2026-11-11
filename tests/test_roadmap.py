@@ -164,7 +164,7 @@ class TestRenderMarkdown:
         )
         first_line = out.lstrip().split("\n")[0]
         assert first_line.startswith(">")
-        assert "Roomba" in out or "roomba" in out  # the funny bit
+        assert "Do not hand-edit" in out
         assert "2026-04-21 15:00 UTC" in out
 
     def test_shipped_tools_from_changelog(self):

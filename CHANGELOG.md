@@ -5,33 +5,231 @@ All notable changes to Courier are documented here. Format loosely based on
 
 ## [Unreleased]
 
+## [0.9.6] — 2026-11-03
+
+**Create and organize mailboxes** (closes #89, folds in #80). A new tag
+used to need a hand-made folder or a raw JMAP call, and a folder made that
+way came out unsubscribed — hidden in Fastmail web and iOS.
+
+### Added
+- **`mailbox_create(name, parent?, subscribe=true)`** — idempotent. A
+  sibling whose name matches after trimming, collapsing whitespace, and
+  Unicode casefold is returned as-is (`created: false`), never renamed.
+  New names are stored trimmed. `parent` takes an ID, name, or path, like
+  `email_move`. Subscribed by default. Tier: `file`.
+- **`mailbox_update(mailbox, name?, parent?, subscribe?)`** — rename, move,
+  or change subscription; the ID never changes. A rename or move that
+  collides with a sibling is refused. Tier: `file`.
+- Both refuse system (role) mailboxes; no delete tool in this release.
+- `Mailbox/set` failures (`forbidden`, `accountReadOnly`, ...) raise an
+  error naming the JMAP error type and, for permission errors, saying the
+  configured token cannot modify mailboxes.
+- Server instructions route "tag may not exist yet" to `mailbox_create`
+  before `email_label`.
+
+## [0.9.5] — 2026-11-02
+
+**Consumer-scoped watermarks** (closes #87). `email_new` kept one
+watermark per mailbox and every caller shared it — on a host where a
+15-minute triage cron and an hourly sweep both call it, the cron took the
+mail and the sweep saw 0 (two weeks of documented misses, all caught by
+the slower `email_inbox` fallback).
+
+### Fixed
+- **Watermarks are keyed `(account_id, mailbox_id, consumer)`.** Pass
+  `consumer="sweep-mid"` (MCP tool and Python `Client.email_new`) and your
+  checks never race another process's. Callers that pass nothing keep
+  today's shared `"default"` watermark — no behavior change. Databases
+  created before 0.9.5 migrate in place; existing rows become the
+  `default` consumer.
+
+### Added
+- **`advance=false` peek mode** on `email_new` — read past the watermark
+  without moving it, then advance only after the mail is actually
+  processed.
+- **`courier_status` labels its watermarks**: a `watermarks` list
+  (`consumer`, `mailbox_id`, `last_seen_date`, `updated_at`) plus
+  `db_path`, so "which host and which consumer is this timestamp?" has an
+  answer. `last_email_check` remains (the default consumer's inbox mark —
+  what it always meant).
+- `email_new` results now say which `consumer` they served and whether the
+  watermark advanced.
+
+## [0.9.4] — 2026-11-02
+
+**Act on existing drafts** (closes #82). The review loop — the agent
+drafts, the human approves — previously ended in a workaround: re-type
+the body into a fresh send, then trash the original. What went out was a
+copy, not the draft that was approved.
+
+### Added
+- **`draft_send(draft_id)`** — submits the stored draft byte-for-byte
+  (JMAP `EmailSubmission/set` + atomic Drafts → Sent move). The sending
+  identity comes from the draft's own From header; unknown identities
+  raise (#47 semantics). Trust tier: `correspond`.
+- **`draft_update(draft_id, …)`** — named fields replace; threading
+  headers, From identity, format, and attachments carry over verbatim.
+  Returns a NEW `draft_id` (JMAP cannot edit in place). Create is
+  verified **before** the old draft is destroyed — a failed update can
+  duplicate a draft but never lose one. Trust tier: `file`.
+- **`draft_discard(draft_ids)`** — moves drafts to Trash (reversible).
+  Trust tier: `file`.
+- All three refuse anything that is not a draft (`$draft` keyword or
+  Drafts-role membership required) — `draft_send` can never be pointed
+  at an arbitrary stored email.
+- Server instructions now route "send the draft that was approved" to
+  `draft_send`, never a re-composed send.
+
+## [0.9.3] — 2026-11-02
+
+**The full event lifecycle notifies attendees** (closes #78, closes #81).
+
+### Added
+- **`calendar_update` sends iTIP updates.** When the event has attendees
+  and this account is the organizer, an attendee-visible change sends the
+  updated invitation (METHOD:REQUEST, SEQUENCE bumped) to continuing and
+  added attendees; attendees removed from the roster get METHOD:CANCEL.
+  `notify_attendees=false` for a silent edit. The result always carries
+  `notify_status` — the silent half of #78 ("didn't send and didn't say
+  so") is closed too.
+- **`calendar_delete` sends iTIP CANCEL** to all attendees of an
+  organizer-owned event (STATUS:CANCELLED, SEQUENCE superseding), so the
+  event clears from their calendars instead of lingering.
+  `notify_attendees=false` for a silent delete.
+- **`update_event` bumps SEQUENCE + DTSTAMP** (RFC 5546 §2.1.4) on any
+  attendee-visible change to an organizer-owned scheduling object, so
+  receiving clients order updates correctly. `show_as`/TRANSP changes are
+  local display and do not bump.
+- `calendar_move` explicitly does NOT notify — which local calendar holds
+  the event is not attendee-visible.
+
+### Notes
+- RSVP-side PARTSTAT changes remain `calendar_rsvp`'s job; update/delete
+  notifications are organizer-side only (non-organizer events skip with
+  `notify_status: "skipped: not organizer"`).
+
+## [0.9.2] — 2026-11-02
+
+**Dependency currency + calendar text correctness.** From the 2026-11-02
+repo review.
+
+### Fixed
+- **iCal TEXT values are escaped per RFC 5545 §3.3.11** (closes #77).
+  `calendar_create` interpolated raw values (a description containing a
+  newline could inject arbitrary properties into the stored event — and
+  from there into the iTIP REQUEST sent to attendees); `calendar_update`
+  rejected every newline instead. Both paths now escape `\`, newline,
+  `;`, and `,`. Multi-line descriptions work; injection cannot.
+- **python-caldav ≥3 deprecations removed** (closes #15). `date_search` →
+  `search(event=True, …)`; the deprecated `Calendar.name` property is no
+  longer read anywhere — calendars discovered by Courier's own PROPFIND
+  carry their display name on the object. Verified live against
+  python-caldav 3.7.0 with zero deprecation warnings.
+
+### Added
+- **`attendee_status` on calendar events**: a `{email: PARTSTAT}` map
+  (ACCEPTED / TENTATIVE / DECLINED / NEEDS-ACTION) for attendees whose
+  ATTENDEE line carries one — RSVP state is readable without opening the
+  reply mail. Emitted by every event-returning tool when non-empty.
+
+### Changed
+- CI now tests Python 3.11–3.14 (classifiers updated to match); GitHub
+  Actions bumped (checkout v7, setup-python v7, artifact actions v7/v8).
+  Test toolchain verified on pytest 9 / pytest-asyncio 1.4 / ruff 0.17;
+  full suite green on httpx 0.28 and caldav 3.7.
+
+## [0.9.1] — 2026-09-11
+
+**Reply and draft attachments.**
+
+### Added
+- **`attachment_paths` on `email_reply` and `email_draft`** (closes #70). Same
+  semantics as `email_send`: a list of local file paths, each uploaded then
+  attached. Threaded replies can include files without falling back to a
+  top-level send. `courier reply --attach PATH` (repeatable) matches the MCP
+  surface. Trust is unchanged: drafts stay visible at `file`; `send=true` on
+  reply still requires `correspond`. Attaching files does not bypass the send
+  gate.
+
+## [0.9.0] — 2026-09-11
+
+**Fastmail-only Alpha preview. Trust levels (#66) plus public-readiness hygiene.**
+
+Not a general JMAP/CalDAV client and not a v1.0 launch. Gmail / iCloud /
+Exchange and the v0.10 first-run UX (`courier install`, mcpb, non-interactive
+setup) stay out of scope. Stretch trust modifiers (outbound send allowlist,
+daily send cap) stay for 0.9.x.
+
 ### Added
 
+- **Trust levels** (closes #66). One `trust_level` config value; four
+  cumulative tiers: `read` → `file` → `correspond` → `manage`. MCP
+  `list_tools` is filtered (a `file`-tier agent never sees `email_send`).
+  Runtime denial names the required tier and says the agent cannot
+  self-escalate. The same choke point (`courier.trust`) gates MCP, CLI
+  write verbs, and library writes. Spec:
+  `docs/superpowers/specs/2026-06-10-courier-v0.9-trust-levels.md`.
+- **`courier setup` writes `trust_level=file`** on a new config and
+  **prompts for timezone** (IANA). Re-running setup **merges** into the
+  existing file — other accounts and `delegate_accounts` are kept.
+  Existing configs that omit `trust_level` load as **`manage`**.
+- **`courier_status` / `Client.status()` / `courier status` report
+  `trust_level`.**
 - **`courier watch` CLI daemon** (closes #67) — long-lived JMAP push
   (SSE / EventSource) listener. Connects to Fastmail's JMAP event-source
   endpoint and fires `--exec COMMAND` within ~5 s of new mail matching
   `--to ADDRESS` (plus optional `--from-allow SENDERS` sender allowlist).
   Command is argv-split with no shell; handler context is passed as
   `COURIER_*` environment variables (treat as untrusted — values are
-  sender-controlled). Two-layer dedup prevents double-fires: a persisted
-  `watch:<recipient>` watermark (same SQLite `watermarks` table the MCP
-  server uses) plus an in-session seen-set. Reconnects automatically with
-  exponential backoff; catches up via `Email/query` on every reconnect so
-  no mail is missed across gaps. Intended to run always-on alongside
-  existing launchd crons on a server, replacing the responder's
-  10-minute poll.
-- **`scripts/launchd/net.jperry.courier-watch.plist.template`** — launchd
-  agent template for the watch daemon. Substitutions: `__COURIER_BIN__`,
-  `__TO__`, `__FROM_ALLOW__`, `__EXEC__`. `KeepAlive=true`; no
-  `StartInterval` (this is a persistent daemon, not a periodic job).
+  sender-controlled). Two-layer dedup: a persisted `watch:<recipient>`
+  watermark plus an in-session seen-set. Reconnects with exponential
+  backoff; catches up via `Email/query` so no mail is missed across gaps.
+- **macOS launchd examples** under `examples/macos/` (watch daemon +
+  optional roadmap sync). Maintainer / example only — not part of the
+  Fastmail product surface. Do not run the watcher alongside a poller
+  that handles the same mail or you will double-process it.
+- **SECURITY.md, docs/THREAT_MODEL.md, CONTRIBUTING.md** — credentials at
+  rest, what each trust tier can do, how to report, tests / E2E opt-in,
+  don't invent a second provider on speculation.
+- **docs/PUBLIC_READINESS.md** — maintainer audit (from PR #74) plus a
+  0.9.0 status note.
 
-### Migration
+### Changed
 
-- **Retire the responder's 10-minute poll cron at cutover.** Running both
-  the `courier watch` daemon and the old poller simultaneously
-  double-processes mail and produces duplicate drafts / replies. Unload
-  or remove the poll launchd job before (or immediately after) loading
-  `net.jperry.courier-watch`.
+- **README** is Fastmail-only above the fold; disambiguates vs
+  trycourier.com / courier.com; documents trust-gated MCP writes.
+- Setup no longer silently stamps `America/Chicago` or replaces the whole
+  `CourierConfig` (which dropped delegates).
+- Generated roadmap banner no longer mentions `~/Repos/courier` or a
+  launchd Roomba. Tool schemas drop Fantastical / vault-wikilink wording.
+- Older CHANGELOG diary voice (named operators, vault paths) relocated to
+  [docs/HISTORY.md](docs/HISTORY.md); technical history stays here.
+
+### Security
+
+- Write tools are no longer prompt-gated only. Default new install cannot
+  send, invite, or permanently delete until a human raises `trust_level`.
+## [0.8.5] — 2026-09-10
+
+Reliability and public-install safety.
+
+### Security
+- **`config.json` mode `0600`.** `CourierConfig.save()` creates the parent
+  directory and writes the file owner-only (and chmods a pre-existing
+  looser file), so JMAP tokens and CalDAV app passwords are not
+  world-readable.
+
+### Fixed
+- **MCP SDK pin** — `mcp>=1.0` resolved to mcp 2.x on a cold `pip`/`uvx`
+  install and crashed `courier-mcp` at import (`Server` has no
+  `list_tools`). Dependency is now `mcp>=1.28,<2`.
+- **Multi-attendee / organizer parse** (production, Sep 2026). vobject
+  exposes `comp.attendee` as the *first* ContentLine only, not a list —
+  calendar reads invented one-person "mystery" meetings. All `ATTENDEE`
+  lines and the `ORGANIZER` are collected via `contents` or an RFC 5545
+  unfolded walk of the raw iCal. `_extract_organizer_email` unfolds
+  before matching so a folded ORGANIZER is not missed. `Event.summary_dict`
+  now includes `organizer` when present.
 
 ## [0.8.4] — 2026-06-10
 
@@ -103,10 +301,8 @@ and started being emailed to invitees.
 
 ## [0.8.0] — 2026-06-10
 
-**The mailroom completes.** Contact write (closes #51) + real calendar
-invitations (closes #48) — the Courier-only test's first hit gap and the
-capability that kept Fantastical alive, shipped the same day they were
-demanded.
+Contact write (closes #51) + real calendar invitations (closes #48).
+Original notes: [docs/HISTORY.md](docs/HISTORY.md#080--contact-write--itip-request).
 
 ### Added
 
@@ -159,13 +355,9 @@ specialty, enabling the Courier-only test.
 
 ### Why this exists
 
-Joan signs letters with the right letterhead. Before #47, every Courier
-send wore the primary identity; alias-addressed correspondence had to
-route around Courier via the remote Fastmail MCP — which is also the
-dependency that produced the 2026-06-10 `mcp_session_terminated` failure.
-With #47, the Fastmail MCP's last daily-path specialty moves into the
-mailroom, enabling the "disconnect Fastmail MCP, run everything through
-Courier" test.
+Alias-aware sending so mail addressed to a Fastmail identity is answered
+from that identity — without a second MCP in the daily send path. Original
+production notes: [docs/HISTORY.md](docs/HISTORY.md#070--identity--letterhead).
 
 - **`courier_status` reports `version`** — the running build's
   `courier.__version__`, so "is the new release live in my MCP runtime?"
@@ -188,10 +380,9 @@ Courier" test.
 
 ## [0.6.0] — 2026-05-29
 
-**Joan/Don gaps shipped.** All five capability gaps surfaced from the
-2026-05-14 morning sweep closed in one session, plus the
-`calendar_update` corruption bug found mid-shipping. `COURIER_CONFIG_DIR`
-support for isolated personal/business configurations also landed.
+Folder-scoped search, authoritative Drafts listing, contact lookup/search,
+and a `calendar_update` corruption fix. `COURIER_CONFIG_DIR` support for
+isolated personal/business configurations also landed.
 
 Tools added: `email_search(mailbox=...)`, `email_drafts(limit, body_mode)`,
 `contact_lookup(address)`, `contact_search(query, limit)`. Bug fixed:
@@ -295,38 +486,12 @@ is easy to patch.
 
 ### Why this exists
 
-`email_search(mailbox=...)` — the Joan/Don gap: when Jim asked "deal with
-the 32 items in auto-filed," Courier had no way to enumerate a specific
-folder. `email_search` returned results from everywhere, making folder-
-targeted triage impossible and forcing Claude to bounce the question back
-to Jim. Now a single call scopes the search and the bulk-archive loop can
-follow.
-
-`email_drafts()` — a trust bug, not a feature gap. The 2026-05-14 morning
-sweep at 06:46 CT wrote `today.md` flagging two already-sent emails as
-"urgent pending drafts" (msg-1 Acme cadence reply sent the day
-before; msg-2 a second contact reply sent two days before). Both had
-left the building. The sweep had no source-of-truth primitive for
-"what's in Drafts right now?" — only cached heuristics that inferred
-draft-ness from message state. This is exactly the failure mode that
-erodes the Joan/Don pattern: one false-positive "send this now" in the
-briefing costs more than ten correct ones. `email_drafts()` provides the
-authoritative answer so sweeps can say "0 drafts pending" with certainty,
-and `created_at` enables stale-draft alerting on top.
-
-`contact_lookup` / `contact_search` — Joan knows everyone in the Rolodex;
-Don asks "what does a new sender want?" and Joan answers — she doesn't read
-back the email address. Before this release, every sender was identified as
-`from: foo@bar.com` with no graph back to who the human actually is. The
-sweep skill's name-resolution pass was asked to reconcile this manually
-for each email. Now a single `contact_lookup` call returns `{name,
-organization, title, phones, ...}` so the briefing can say "email from a
-contact (Acme Corp, Head of People)" instead of `contact@example.com`.
-
-Phase 2 (cross-reference against an external contacts directory) is
-intentionally out of scope — that belongs in a separate resolver, not in
-Courier. This PR exposes the JMAP Contacts surface that
-Phase 2 will build on.
+Folder-scoped search, an authoritative Drafts listing, and contact
+lookup/search closed the last daily-path gaps that forced operators to
+leave Courier for "what's in this folder / are these actually drafts /
+who is this sender?". Phase 2 (cross-reference against an external
+contacts directory) stays out of Courier. Original production notes:
+[docs/HISTORY.md](docs/HISTORY.md#060--folder-search-drafts-truth-contacts).
 
 ## [0.5.5] — 2026-04-29
 
@@ -593,10 +758,9 @@ content_type the senders used.
 ## [0.5.1] — 2026-04-22
 
 Emergency dot release. Fixes a silent-failure mode in `email_inbox` where
-HTML-heavy inboxes overflowed Claude's inline-read budget and the sweep
-was reduced to visibility on the first 1–2 emails. See incident report
-`Tech/Courier/incident-2026-04-22-inbox-overflow.md` (vault) for the
-post-mortem.
+HTML-heavy inboxes overflowed the inline-read budget and a sweep was
+reduced to visibility on the first 1–2 emails. Original notes:
+[docs/HISTORY.md](docs/HISTORY.md#051--inbox-overflow).
 
 ### Changed
 
@@ -625,9 +789,9 @@ are the job of `email_read(email_id)`. Default shrunk accordingly.
 
 ## [0.5.0] — 2026-04-21
 
-The **"Retire Fantastical"** release. Courier is now a full-surface CalDAV
-client — a separate calendar-app MCP can come out of the tool policy for day-to-day
-work with no capability regression. Ships PRs A + B + C + D of the v0.5 plan.
+Full-surface CalDAV. Courier covers day-to-day calendar work without a
+second calendar MCP. Ships PRs A + B + C + D of the v0.5 plan. Original
+nickname/notes: [docs/HISTORY.md](docs/HISTORY.md#050--calendar-surface).
 
 ### Added
 
@@ -654,9 +818,8 @@ work with no capability regression. Ships PRs A + B + C + D of the v0.5 plan.
   pyproject. Writes and commits back with `[skip ci]`; bot-actor guard prevents
   recursion.
 - **`scripts/launchd/` + install/uninstall scripts** — per-machine bridge that
-  polls the repo every 15 minutes and copies `docs/ROADMAP.md` into the Obsidian
-  vault's `Tech/Courier/courier-roadmap.md`. Template-based; installed with
-  `scripts/install-roadmap-sync.sh`.
+  polls the repo every 15 minutes and copies `docs/ROADMAP.md` to a local
+  path. Relocated to `examples/macos/` in 0.9.0 (maintainer/example only).
 - CLI verbs for each new tool: `courier update`, `courier delete`, `courier
   move-event`, `courier roadmap`.
 

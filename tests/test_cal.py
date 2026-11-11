@@ -62,6 +62,15 @@ class TestEventProperties:
         d = e.summary_dict()
         assert d["attendees"] == ["alice@example.com"]
 
+    def test_summary_dict_with_organizer(self):
+        e = make_event(organizer="jim@example.com")
+        d = e.summary_dict()
+        assert d["organizer"] == "jim@example.com"
+
+    def test_summary_dict_omits_empty_organizer(self):
+        e = make_event()
+        assert "organizer" not in e.summary_dict()
+
     def test_summary_dict_confirmed_status_omitted(self):
         e = make_event(status="CONFIRMED")
         assert "status" not in e.summary_dict()

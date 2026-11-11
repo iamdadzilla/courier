@@ -1,8 +1,14 @@
 # Courier
 
-**AI-native email & calendar client over JMAP and CalDAV.**
+**Fastmail-only Alpha preview.** An AI-native email & calendar client over JMAP and CalDAV.
 
 Your AI agent deserves its own email client — not an adapter wrapping a human one.
+
+> **Not [Courier Inc.](https://www.courier.com) / [trycourier.com](https://www.trycourier.com)** (notification API). This project's PyPI name is [`ai-courier`](https://pypi.org/project/ai-courier/). The CLI is `courier`; the MCP server command is `courier-mcp`.
+
+**Today Courier talks to Fastmail only.** Gmail, iCloud, and Exchange are not supported — they are contribution targets, not a cold-install path. `courier setup` configures a Fastmail JMAP token plus a Fastmail CalDAV app password.
+
+MCP write tools are gated by `trust_level` in `~/.config/courier/config.json` (`read` → `file` → `correspond` → `manage`). `courier setup` defaults **new** installs to **file** (read + archive/move/label/drafts). Existing configs that omit the field stay at **manage** so upgrades do not revoke send/trash. An agent cannot raise its own trust level.
 
 ## The Problem
 
@@ -19,7 +25,7 @@ Courier takes a different approach: connect directly to the open protocols (JMAP
 - **Real scheduling, not just storage** — RSVPs send iTIP REPLY to the organizer; events with attendees send real invitations
 - **Identity-aware sending** — `from` on every write tool picks the matching Fastmail identity (alias) per call
 - **Contacts as a first-class surface** — full CRUD: lookup, search, create, update, delete (JMAP Contacts, RFC 9610/9553)
-- **Sane timezone handling** — TZID normalization, recurrence expansion, and input datetimes that land at the right instant (offsets honored; naive = account-local)
+- **Sane timezone handling** — TZID normalization, recurrence expansion, and input datetimes that land at the right instant (offsets honored; naive = account-local). `courier setup` asks for the IANA timezone.
 - **Composable** — higher-order operations like "find all emails from this person and summarize the thread"
 
 ## Quick Start
@@ -43,6 +49,15 @@ courier today
 courier free
 ```
 
+**mcp 2.x:** Courier 0.8.5+ pins `mcp>=1.28,<2`. Releases before 0.8.5
+declared `mcp>=1.0`, so an unpinned `uvx` / `pip` install can pull mcp 2.x
+and crash `courier-mcp` on import (`Server` has no `list_tools`). Upgrade
+to 0.8.5+ (0.9.0 recommended), or pin the extra while you wait:
+
+```bash
+uvx --from ai-courier --with 'mcp>=1.12,<2' courier-mcp
+```
+
 ## As an MCP Server
 
 Add to your Claude configuration:
@@ -57,7 +72,11 @@ Add to your Claude configuration:
 }
 ```
 
-Available tools:
+`list_tools` only returns tools allowed at the configured `trust_level`. A
+`file`-tier agent never sees `email_send`. Calling a hidden tool still fails
+loudly with the required tier. See [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md).
+
+Available tools (full `manage` surface):
 
 ### Email — read & triage
 
@@ -79,15 +98,17 @@ Available tools:
 
 | Tool | Description |
 |------|-------------|
-| `email_send` | Send email (plain or HTML; optional `from` identity) |
-| `email_reply` | Threaded reply (In-Reply-To + References); draft or send; replies to alias-addressed mail default to that alias |
+| `email_send` | Send email (plain or HTML; optional `from` identity; optional `attachment_paths`) |
+| `email_reply` | Threaded reply (In-Reply-To + References); draft or send; optional `attachment_paths`; replies to alias-addressed mail default to that alias |
 | `email_forward` | Forward an email, re-attaches original as `.eml`; draft or send |
-| `email_draft` | Create draft |
+| `email_draft` | Create draft (optional `attachment_paths`) |
 | `email_archive` | Archive emails (batch; optional atomic label add/remove) |
 | `email_trash` | Trash emails (batch) |
 | `email_mark_read` | Mark read (batch) |
 | `email_move` | Move emails to a folder (by ID, name, or path) |
 | `email_label` | Add/remove labels without touching other memberships |
+| `mailbox_create` | Create a folder/label — idempotent, subscribed by default, parent by ID/name/path; no delete tool |
+| `mailbox_update` | Rename, move, or (un)subscribe a folder; system mailboxes refused |
 | `list_identities` | Sending identities (aliases) available to `from` |
 
 ### Contacts
@@ -159,7 +180,7 @@ for email in client.email_new():       # shares the MCP server's watermark
         client.email_archive([email.id])
 ```
 
-The library surface is deliberately narrow — read, label, archive, mark-read. No send, no calendar.
+The library surface is deliberately narrow — read, label, archive, mark-read. No send, no calendar. Write methods honor `trust_level` (a `read` config cannot archive).
 
 ## Architecture
 
@@ -192,7 +213,7 @@ Courier talks to the same backend your human apps do. It's a parallel client, no
   - a JMAP API token ([get one here](https://www.fastmail.com/settings/security/tokens)) — scopes: Mail, and Contacts if you want the contact tools
   - a CalDAV app password — for the calendar tools
 
-Other JMAP/CalDAV providers are on the roadmap ([Gmail #2](https://github.com/iamdadzilla/courier/issues/2), [iCloud #3](https://github.com/iamdadzilla/courier/issues/3), [Exchange #1](https://github.com/iamdadzilla/courier/issues/1) — contributions welcome).
+Other JMAP/CalDAV providers are on the roadmap ([Gmail #2](https://github.com/iamdadzilla/courier/issues/2), [iCloud #3](https://github.com/iamdadzilla/courier/issues/3), [Exchange #1](https://github.com/iamdadzilla/courier/issues/1)). Do not invent a second provider on speculation — see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Development
 
@@ -203,7 +224,7 @@ pip install -e ".[dev]"
 pytest
 ```
 
-See [CHANGELOG.md](CHANGELOG.md) for release history and [docs/ROADMAP.md](docs/ROADMAP.md) for the auto-generated feature roadmap.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for tests and scope, [SECURITY.md](SECURITY.md) to report issues, [CHANGELOG.md](CHANGELOG.md) for release history, and [docs/ROADMAP.md](docs/ROADMAP.md) for the generated feature roadmap.
 
 ## Why "Courier"?
 

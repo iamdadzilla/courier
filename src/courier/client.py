@@ -24,7 +24,8 @@ Design notes
   liveness, and swallows failures into a ``False`` flag rather than
   raising (the whole point of a health check).
 
-* **Shared watermark DB.** ``email_new()`` reads/writes the same
+* **Shared watermark DB.** Consumer-scoped since #87 — pass
+  ``consumer="…"``. ``email_new()`` reads/writes the same
   ``courier.db`` rows the MCP server uses, so library and MCP runs
   don't double-fetch.
 
@@ -45,6 +46,7 @@ from .config import CourierConfig
 from .jmap import Email as _JMAPEmail
 from .jmap import JMAPClient
 from .state import StateStore
+from .trust import require
 
 
 @dataclass
@@ -167,8 +169,8 @@ class Client:
         """Health check.
 
         Returns ``{"jmap_connected": bool, "caldav_connected": bool,
-        "account": str}``. Never raises — failures collapse to
-        ``False`` flags so the caller can introspect.
+        "account": str, "trust_level": str}``. Never raises — failures
+        collapse to ``False`` flags so the caller can introspect.
 
         ``caldav_connected`` is a configured-only check (does the
         account have an app_password). The library doesn't make
@@ -177,6 +179,7 @@ class Client:
         """
         result: dict[str, Any] = {
             "account": self._account.account_id,
+            "trust_level": self._config.trust_level,
             "jmap_connected": False,
             "caldav_connected": bool(self._account.app_password),
         }
@@ -198,26 +201,32 @@ class Client:
 
         return self._run(_do)
 
-    def email_new(self, limit: int = 50) -> list[Email]:
-        """Inbox emails since the last call (watermark-driven).
+    def email_new(
+        self, limit: int = 50, consumer: str = "default", advance: bool = True,
+    ) -> list[Email]:
+        """Inbox emails since this CONSUMER's last call (watermark-driven).
 
-        Advances the watermark on the way out, so the next call only
-        returns what arrived in between.
+        Watermarks are scoped per consumer (#87): pass a stable name
+        (``consumer="triage"``) or you share state with every other
+        process using the same ``courier.db`` — their call hides mail
+        from yours. ``advance=False`` peeks without consuming, so a
+        caller can advance only after it has actually processed the mail.
         """
         async def _do() -> list[Email]:
             jmap = await self._ensure_jmap()
             account_id = jmap.session.account_id
             inbox_id = await jmap.get_mailbox_id("inbox")
-            watermark = self._state.get_watermark(account_id, inbox_id)
+            watermark = self._state.get_watermark(account_id, inbox_id, consumer)
             emails = await jmap.list_emails(mailbox_id=inbox_id, limit=limit)
             if watermark:
                 emails = [
                     e for e in emails if e.date > watermark.last_seen_date
                 ]
-            if emails:
+            if emails and advance:
                 newest = max(emails, key=lambda e: e.date)
                 self._state.set_watermark(
                     account_id, inbox_id, newest.date, newest.id,
+                    consumer=consumer,
                 )
             names = await self._mailbox_names(jmap)
             return [_to_client_email(e, names) for e in emails]
@@ -249,6 +258,8 @@ class Client:
         via JMAP, so "auto-filed" creates/uses an "auto-filed" folder.
         Existing memberships on other mailboxes are preserved.
         """
+        require(self._config.trust_level, "email_label")
+
         async def _do() -> None:
             jmap = await self._ensure_jmap()
             await jmap.set_mailbox_memberships(email_ids, labels, add=add)
@@ -267,6 +278,8 @@ class Client:
         destructive of all other memberships — so a separate
         ``email_label`` call before archive will be silently undone.
         """
+        require(self._config.trust_level, "email_archive")
+
         async def _do() -> None:
             jmap = await self._ensure_jmap()
             await jmap.archive(email_ids, label_names=labels)
@@ -275,6 +288,8 @@ class Client:
 
     def email_mark_read(self, email_ids: list[str]) -> None:
         """Set ``$seen`` on emails (batch)."""
+        require(self._config.trust_level, "email_mark_read")
+
         async def _do() -> None:
             jmap = await self._ensure_jmap()
             await jmap.mark_read(email_ids)

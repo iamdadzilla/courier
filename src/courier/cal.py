@@ -6,6 +6,7 @@ and context-window-optimized output.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
@@ -27,6 +28,10 @@ class Event:
     location: str = ""
     description: str = ""
     attendees: list[str] = field(default_factory=list)
+    # PARTSTAT per attendee (ACCEPTED / TENTATIVE / DECLINED / NEEDS-ACTION),
+    # present only for attendees whose ATTENDEE line carries one. Lets a
+    # consumer read RSVP state without opening the reply mail.
+    attendee_status: dict[str, str] = field(default_factory=dict)
     organizer: str = ""
     status: str = ""  # CONFIRMED, TENTATIVE, CANCELLED
     is_recurring: bool = False
@@ -72,6 +77,10 @@ class Event:
             result["calendar"] = self.calendar_name
         if self.attendees:
             result["attendees"] = self.attendees
+        if self.organizer:
+            result["organizer"] = self.organizer
+        if self.attendee_status:
+            result["attendee_status"] = self.attendee_status
         if self.status and self.status != "CONFIRMED":
             result["status"] = self.status
         if self.is_all_day:
@@ -193,6 +202,10 @@ class CalDAVClient:
                 name = resp.findtext(f".//{{{DAV}}}displayname", "")
                 cal_url = f"https://caldav.fastmail.com{href}" if href.startswith("/") else href
                 cal = caldav.Calendar(client=self._client, url=cal_url, name=name)
+                # caldav ≥3 deprecates reading Calendar.name (and
+                # get_display_name() may PROPFIND). We discovered this
+                # calendar ourselves, so carry the name on the object.
+                cal.courier_name = name
                 calendars.append(cal)
         return calendars
 
@@ -243,16 +256,10 @@ class CalDAVClient:
         elif hasattr(comp, "duration"):
             end = start + comp.duration.value
 
-        attendees = []
-        if hasattr(comp, "attendee"):
-            att_list = comp.attendee if isinstance(comp.attendee, list) else [comp.attendee]
-            for att in att_list:
-                addr = str(att.value).replace("mailto:", "").replace("MAILTO:", "")
-                attendees.append(addr)
-
-        organizer = ""
-        if hasattr(comp, "organizer"):
-            organizer = str(comp.organizer.value).replace("mailto:", "").replace("MAILTO:", "")
+        raw_ical = getattr(vevent, "data", None)
+        attendees, organizer, attendee_status = self._collect_attendees_and_organizer(
+            comp, raw_ical
+        )
 
         # RFC 5545 §3.8.2.7: TRANSP defaults to OPAQUE when absent.
         transp = (
@@ -268,6 +275,7 @@ class CalDAVClient:
             location=str(comp.location.value) if hasattr(comp, "location") else "",
             description=str(comp.description.value) if hasattr(comp, "description") else "",
             attendees=attendees,
+            attendee_status=attendee_status,
             organizer=organizer,
             status=str(comp.status.value) if hasattr(comp, "status") else "CONFIRMED",
             is_recurring=hasattr(comp, "rrule"),
@@ -279,11 +287,25 @@ class CalDAVClient:
 
     # ── Query operations ─────────────────────────────────────────────
 
+    def _cal_name(self, cal: Any) -> str:
+        """Display name without caldav's deprecated ``Calendar.name``.
+
+        Calendars are discovered by our own PROPFIND, so the name is
+        attached at construction as ``courier_name`` — no network call,
+        no DeprecationWarning (#15). Falls back to the URL tail for a
+        Calendar object we did not build.
+        """
+        name = getattr(cal, "courier_name", None)
+        if name:
+            return name
+        url = str(getattr(cal, "url", "") or "")
+        return url.rstrip("/").rsplit("/", 1)[-1] if url else ""
+
     def list_calendars(self) -> list[dict[str, str]]:
         """List available calendars."""
         self._ensure_connected()
         calendars = self._calendars
-        return [{"name": c.name, "url": str(c.url)} for c in calendars]
+        return [{"name": self._cal_name(c), "url": str(c.url)} for c in calendars]
 
     def get_events(
         self,
@@ -315,17 +337,19 @@ class CalDAVClient:
 
         calendars = self._calendars
         if calendar_name:
-            calendars = [c for c in calendars if c.name == calendar_name]
+            calendars = [c for c in calendars if self._cal_name(c) == calendar_name]
 
         events: list[Event] = []
         for cal in calendars:
             try:
-                results = cal.date_search(
-                    start=start, end=end, expand=expand_recurring
+                # caldav ≥3 deprecates date_search; search() with event=True
+                # is the stated replacement and keeps expand semantics (#15).
+                results = cal.search(
+                    start=start, end=end, event=True, expand=expand_recurring
                 )
                 for vevent in results:
                     try:
-                        events.append(self._parse_event(vevent, cal.name))
+                        events.append(self._parse_event(vevent, self._cal_name(cal)))
                     except Exception:
                         continue  # Skip malformed events
             except Exception:
@@ -585,9 +609,19 @@ class CalDAVClient:
         cal = calendars[0]  # Default
         if calendar_name:
             for c in calendars:
-                if c.name == calendar_name:
+                if self._cal_name(c) == calendar_name:
                     cal = c
                     break
+
+        # Escape TEXT values (#77) — a raw newline in summary/location/
+        # description would inject arbitrary iCal properties into the
+        # stored event (and from there into the iTIP REQUEST).
+        summary = self._escape_ical_text(summary)
+        location = self._escape_ical_text(location or "")
+        description = self._escape_ical_text(description or "")
+        for addr in attendees or []:
+            if "\r" in addr or "\n" in addr:
+                raise ValueError("attendee addresses must not contain newlines")
 
         # Build iCalendar string
         attendee_lines = ""
@@ -649,7 +683,7 @@ END:VEVENT
 END:VCALENDAR"""
 
         vevent = cal.save_event(ical)
-        return self._parse_event(vevent, cal.name)
+        return self._parse_event(vevent, self._cal_name(cal))
 
     def rsvp(self, event_uid: str, response: str) -> bool:
         """Respond to a calendar invite with ACCEPTED/TENTATIVE/DECLINED.
@@ -753,20 +787,121 @@ END:VCALENDAR"""
     # ── v0.5.2.1: iTIP REPLY generator (Phase C.2) ─────────────────────
 
     @staticmethod
+    def _escape_ical_text(value: str) -> str:
+        """Escape a TEXT value per RFC 5545 §3.3.11 (#77).
+
+        Backslash first (it is the escape character), then newlines (any
+        of CRLF / CR / LF) as the literal two-character ``\\n``, then the
+        structural characters. Multi-line descriptions are legal
+        iCalendar; a RAW newline in an interpolated value is property
+        injection. Readers (vobject) unescape on parse, so values
+        round-trip.
+        """
+        text = value.replace("\\", "\\\\")
+        text = text.replace("\r\n", "\\n").replace("\r", "\\n").replace("\n", "\\n")
+        text = text.replace(";", "\\;").replace(",", "\\,")
+        return text
+
+    @staticmethod
+    def _strip_mailto(value: Any) -> str:
+        text = str(value).strip()
+        if text.lower().startswith("mailto:"):
+            return text[7:]
+        return text
+
+    @staticmethod
+    def _email_from_ical_prop(line: str) -> str:
+        """Pull the email out of an ATTENDEE/ORGANIZER content line."""
+        idx = line.lower().find("mailto:")
+        if idx >= 0:
+            return line[idx + 7 :].strip()
+        if ":" in line:
+            return line.split(":", 1)[1].strip()
+        return ""
+
+    @staticmethod
+    def _vobject_lines(comp: Any, name: str) -> list[Any]:
+        """All ContentLines for a property.
+
+        vobject exposes ``comp.attendee`` as the *first* ContentLine only
+        — not a list — so ``hasattr`` + getattr silently invented
+        one-person meetings (Sep 2026 production bug). ``comp.contents``
+        is the full list. Same pattern for ``organizer``.
+        """
+        contents = getattr(comp, "contents", None)
+        if isinstance(contents, dict) and name in contents:
+            lines = contents[name]
+            return list(lines) if isinstance(lines, (list, tuple)) else [lines]
+        val = getattr(comp, name, None)
+        if val is None:
+            return []
+        return val if isinstance(val, list) else [val]
+
+    @staticmethod
+    def _collect_attendees_and_organizer(
+        comp: Any | None, raw_ical: str | None = None,
+    ) -> tuple[list[str], str, dict[str, str]]:
+        """Collect every ATTENDEE and the ORGANIZER from a vEvent.
+
+        Prefers an RFC 5545 unfolded walk of ``raw_ical`` when present
+        (same source of truth as RSVP/update). Falls back to vobject
+        ``contents``, never ``comp.attendee``.
+        """
+        if raw_ical:
+            attendees: list[str] = []
+            organizer = ""
+            status: dict[str, str] = {}
+            for line in CalDAVClient._unfold_ical_lines(raw_ical):
+                s = line.rstrip("\r")
+                prop = s.split(":", 1)[0].split(";", 1)[0].upper()
+                if prop == "ATTENDEE":
+                    addr = CalDAVClient._email_from_ical_prop(s)
+                    if addr:
+                        attendees.append(addr)
+                        m = re.search(
+                            r"PARTSTAT=([A-Za-z0-9-]+)", s.split(":", 1)[0],
+                            re.IGNORECASE,
+                        )
+                        if m:
+                            status[addr] = m.group(1).upper()
+                elif prop == "ORGANIZER":
+                    addr = CalDAVClient._email_from_ical_prop(s)
+                    if addr:
+                        organizer = addr
+            return attendees, organizer, status
+
+        if comp is None:
+            return [], "", {}
+
+        attendees = []
+        status = {}
+        for att in CalDAVClient._vobject_lines(comp, "attendee"):
+            addr = CalDAVClient._strip_mailto(getattr(att, "value", att))
+            if addr:
+                attendees.append(addr)
+                params = getattr(att, "params", {}) or {}
+                ps = params.get("PARTSTAT")
+                if ps:
+                    status[addr] = str(ps[0] if isinstance(ps, list) else ps).upper()
+        organizer = ""
+        org_lines = CalDAVClient._vobject_lines(comp, "organizer")
+        if org_lines:
+            organizer = CalDAVClient._strip_mailto(
+                getattr(org_lines[0], "value", org_lines[0])
+            )
+        return attendees, organizer, status
+
+    @staticmethod
     def _extract_organizer_email(ical_text: str) -> str | None:
         """Extract the organizer's email from an ``ORGANIZER`` line.
 
         Handles both bare (``ORGANIZER:mailto:…``) and parameter-laden
-        (``ORGANIZER;CN="Alice":mailto:…``) forms. Case-insensitive on
-        the ``mailto:`` scheme. Returns ``None`` if no ORGANIZER present.
+        (``ORGANIZER;CN="Alice":mailto:…``) forms. Unfolds first (RFC
+        5545 §3.1) so a folded ORGANIZER is not missed. Case-insensitive
+        on the ``mailto:`` scheme. Returns ``None`` if no ORGANIZER present.
         """
-        for line in ical_text.splitlines():
-            line = line.rstrip("\r")
-            if line.startswith("ORGANIZER:") or line.startswith("ORGANIZER;"):
-                idx = line.lower().find("mailto:")
-                if idx >= 0:
-                    return line[idx + len("mailto:"):].strip()
-        return None
+        _, organizer, _ = CalDAVClient._collect_attendees_and_organizer(None, ical_text)
+        return organizer or None
 
     @staticmethod
     def _extract_event_summary(ical_text: str) -> str:
@@ -850,6 +985,132 @@ END:VCALENDAR"""
         if "DTEND" in fields:
             out_lines.append(fields["DTEND"])
         out_lines.append(f"SEQUENCE:{fields.get('SEQUENCE', '0')}")
+        out_lines.extend(["END:VEVENT", "END:VCALENDAR"])
+        return "\r\n".join(out_lines) + "\r\n"
+
+    @staticmethod
+    def _bump_sequence_and_dtstamp(ical_text: str, now_iso: str | None = None) -> str:
+        """Increment SEQUENCE and refresh DTSTAMP on the VEVENT (#78/#81).
+
+        RFC 5546 §2.1.4: the organizer increments SEQUENCE on every
+        rescheduling change so clients can order updates. Absent SEQUENCE
+        means 0 (RFC 5545 §3.8.7.4), so the first bump writes 1. Missing
+        DTSTAMP is inserted. Pure string transform, fold-safe.
+        """
+        if now_iso is None:
+            now_iso = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        lines = CalDAVClient._unfold_ical_lines(ical_text)
+        out: list[str] = []
+        seen_seq = False
+        seen_dtstamp = False
+        for line in lines:
+            had_cr = line.endswith("\r")
+            stripped = line.rstrip("\r")
+            if stripped.startswith("SEQUENCE:"):
+                try:
+                    current = int(stripped[len("SEQUENCE:"):].strip() or "0")
+                except ValueError:
+                    current = 0
+                out.append(f"SEQUENCE:{current + 1}" + ("\r" if had_cr else ""))
+                seen_seq = True
+                continue
+            if stripped.startswith("DTSTAMP:"):
+                out.append(f"DTSTAMP:{now_iso}" + ("\r" if had_cr else ""))
+                seen_dtstamp = True
+                continue
+            if stripped == "END:VEVENT":
+                if not seen_seq:
+                    out.append("SEQUENCE:1" + ("\r" if had_cr else ""))
+                    seen_seq = True
+                if not seen_dtstamp:
+                    out.append(f"DTSTAMP:{now_iso}" + ("\r" if had_cr else ""))
+                    seen_dtstamp = True
+            out.append(line)
+        return "\n".join(out)
+
+    @staticmethod
+    def _build_itip_cancel(
+        source_ical: str,
+        organizer_email: str,
+        attendees: list[str] | None = None,
+        now_iso: str | None = None,
+    ) -> str:
+        """Compose an iTIP CANCEL VCALENDAR from a stored event (#78/#81).
+
+        Per RFC 5546 §3.2.9: METHOD:CANCEL + STATUS:CANCELLED, SEQUENCE
+        higher than any previously sent, addressed to the attendees being
+        cancelled. ``attendees=None`` cancels for everyone on the event
+        (delete); a subset cancels only those (removed from the roster).
+        A subset address with no matching ATTENDEE line gets one
+        synthesized — the caller knows who was invited better than a
+        possibly already-rewritten source does.
+
+        Raises ``ValueError`` on missing UID or when no attendee remains
+        after filtering (a CANCEL addressed to nobody is meaningless).
+        """
+        fields: dict[str, str] = {}
+        attendee_lines: list[str] = []
+        for raw in CalDAVClient._unfold_ical_lines(source_ical):
+            line = raw.rstrip("\r")
+            if line.startswith("UID:"):
+                fields["UID"] = line[len("UID:"):]
+            elif line.startswith(("ORGANIZER:", "ORGANIZER;")):
+                fields["ORGANIZER"] = line
+            elif line.startswith("ATTENDEE"):
+                attendee_lines.append(line)
+            elif line.startswith("SUMMARY:"):
+                fields["SUMMARY"] = line
+            elif line.startswith(("DTSTART:", "DTSTART;")):
+                fields["DTSTART"] = line
+            elif line.startswith(("DTEND:", "DTEND;")):
+                fields["DTEND"] = line
+            elif line.startswith("SEQUENCE:"):
+                fields["SEQUENCE"] = line[len("SEQUENCE:"):]
+
+        if not fields.get("UID"):
+            raise ValueError("Source iCal missing UID — cannot build CANCEL")
+
+        if attendees is not None:
+            wanted = {a.lower() for a in attendees}
+            kept: list[str] = []
+            matched: set[str] = set()
+            for line in attendee_lines:
+                addr = CalDAVClient._email_from_ical_prop(line).lower()
+                if addr in wanted:
+                    kept.append(line)
+                    matched.add(addr)
+            for addr in sorted(wanted - matched):
+                kept.append(f"ATTENDEE:mailto:{addr}")
+            attendee_lines = kept
+        if not attendee_lines:
+            raise ValueError("No attendees to cancel for")
+
+        try:
+            seq = int(fields.get("SEQUENCE", "0").strip() or "0")
+        except ValueError:
+            seq = 0
+        organizer_line = fields.get(
+            "ORGANIZER", f"ORGANIZER:mailto:{organizer_email}"
+        )
+        if now_iso is None:
+            now_iso = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+
+        out_lines = [
+            "BEGIN:VCALENDAR",
+            "PRODID:-//Courier//AI-Native Calendar//EN",
+            "VERSION:2.0",
+            "METHOD:CANCEL",
+            "BEGIN:VEVENT",
+            f"UID:{fields['UID']}",
+            f"DTSTAMP:{now_iso}",
+            organizer_line,
+            *attendee_lines,
+        ]
+        for key in ("SUMMARY", "DTSTART", "DTEND"):
+            if key in fields:
+                out_lines.append(fields[key])
+        out_lines.append("STATUS:CANCELLED")
+        out_lines.append(f"SEQUENCE:{seq + 1}")
         out_lines.extend(["END:VEVENT", "END:VCALENDAR"])
         return "\r\n".join(out_lines) + "\r\n"
 
@@ -979,7 +1240,7 @@ END:VCALENDAR"""
                 target_cal = c
                 break
         if target_cal is None:
-            known = [c.name for c in self._calendars]
+            known = [self._cal_name(c) for c in self._calendars]
             raise ValueError(
                 f"Target calendar not found: {target_calendar_name!r}. "
                 f"Known calendars: {known}"
@@ -988,7 +1249,7 @@ END:VCALENDAR"""
         # No-op when target is the same calendar as source (URL compare).
         if str(source_cal.url) == str(target_cal.url):
             refetched = source_cal.event_by_uid(uid)
-            return self._parse_event(refetched, source_cal.name)
+            return self._parse_event(refetched, self._cal_name(source_cal))
 
         # Delete-then-save, not save-then-delete. Fastmail's CalDAV enforces
         # UID-uniqueness across calendars per user, so attempting to PUT an
@@ -1001,7 +1262,7 @@ END:VCALENDAR"""
         except Exception as exc:
             raise RuntimeError(
                 f"Failed to remove event {uid} from source "
-                f"{source_cal.name!r} before moving: {exc}. "
+                f"{self._cal_name(source_cal)!r} before moving: {exc}. "
                 "No changes made."
             ) from exc
 
@@ -1014,7 +1275,7 @@ END:VCALENDAR"""
             except Exception as restore_exc:
                 raise RuntimeError(
                     f"Event {uid} LOST: deleted from source "
-                    f"{source_cal.name!r} and save to target "
+                    f"{self._cal_name(source_cal)!r} and save to target "
                     f"{target_calendar_name!r} failed ({save_exc!r}); "
                     f"restore to source also failed ({restore_exc!r}). "
                     "Recreate the event manually in Fastmail web."
@@ -1022,11 +1283,11 @@ END:VCALENDAR"""
             raise RuntimeError(
                 f"Failed to save event {uid} to target "
                 f"{target_calendar_name!r}: {save_exc!r}. Source "
-                f"{source_cal.name!r} has been restored."
+                f"{self._cal_name(source_cal)!r} has been restored."
             ) from save_exc
 
         refetched = target_cal.event_by_uid(uid)
-        return self._parse_event(refetched, target_cal.name)
+        return self._parse_event(refetched, self._cal_name(target_cal))
 
     def search_events(
         self,
@@ -1098,11 +1359,31 @@ END:VCALENDAR"""
                 fields[key] = self._to_utc_input(fields[key])
 
         new_ical = self._apply_update_to_ical(event.data, **fields)
+
+        # #78/#81: an update the attendees can see must carry a higher
+        # SEQUENCE (RFC 5546 §2.1.4) so the iTIP REQUEST the server layer
+        # sends supersedes the original invitation. Bump only when this is
+        # a scheduling object (it has — or is being given — attendees),
+        # we are the organizer (or none is recorded: pre-#48 events we
+        # created lack ORGANIZER), and an attendee-visible field changed
+        # (TRANSP/show_as is local display, not scheduling).
+        old_attendees, old_organizer, _ = self._collect_attendees_and_organizer(
+            None, event.data
+        )
+        visible_change = any(
+            k in fields
+            for k in ("summary", "location", "description", "start", "end", "attendees")
+        )
+        is_scheduling = bool(old_attendees or fields.get("attendees"))
+        we_organize = old_organizer in ("", self.account.username)
+        if visible_change and is_scheduling and we_organize:
+            new_ical = self._bump_sequence_and_dtstamp(new_ical)
+
         event.data = new_ical
         event.save()
 
         refetched = cal.event_by_uid(uid)
-        return self._parse_event(refetched, cal.name)
+        return self._parse_event(refetched, self._cal_name(cal))
 
     # ── v0.5: calendar_update ───────────────────────────────────────────
 
@@ -1200,14 +1481,15 @@ END:VCALENDAR"""
                 f"show_as must be 'busy' or 'free' (got {fields['show_as']!r})"
             )
 
-        # Reject CRLF in any user-controlled string — iCal uses line-oriented
-        # encoding, so an unescaped newline could inject arbitrary properties.
+        # Escape TEXT values per RFC 5545 §3.3.11 (#77). Multi-line
+        # descriptions are legal; rejecting them forced one-line agendas.
+        # Escaping (not rejection) closes the injection risk the old guard
+        # was for. Work on a copy — don't mutate the caller's dict.
+        fields = dict(fields)
         for _f in ("summary", "location", "description"):
             _v = fields.get(_f)
-            if isinstance(_v, str) and ("\r" in _v or "\n" in _v):
-                raise ValueError(
-                    f"{_f!r} must not contain newlines (iCal injection risk)"
-                )
+            if isinstance(_v, str):
+                fields[_f] = CalDAVClient._escape_ical_text(_v)
         if "attendees" in fields:
             for _addr in fields["attendees"]:
                 if "\r" in _addr or "\n" in _addr:

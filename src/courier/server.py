@@ -21,6 +21,7 @@ from .config import CourierConfig
 from .jmap import JMAPClient
 from .state import StateStore
 from .triage import classify_batch
+from .trust import TrustDeniedError, require, tools_visible_at
 
 # ── Server setup ─────────────────────────────────────────────────────
 
@@ -33,7 +34,10 @@ app = Server(
         "\n"
         "Email — recurring checks:\n"
         "  • email_new (watermark-based) is the default for 'what's new since "
-        "last check' — payload is tiny and idempotent across runs.\n"
+        "last check' — payload is tiny and idempotent across runs. Watermarks "
+        "are PER CONSUMER (#87): pass consumer='<stable-name>' or you share "
+        "state with every other process on this database and their call "
+        "hides mail from yours; advance=false peeks without consuming.\n"
         "  • email_inbox is a triage surface: 200-char snippets, not full bodies. "
         "Default limit is 100. Check `_meta.saturated` to detect truncation.\n"
         "  • email_read(email_id) for any specific message that needs the full "
@@ -44,6 +48,11 @@ app = Server(
         "'what have I sent recently' — do NOT use email_search(from=me).\n"
         "  • email_drafts() is the authoritative source for what is actually "
         "in Drafts — never claim a draft exists without checking it.\n"
+        "  • Acting on a draft: draft_send sends it EXACTLY as stored (the "
+        "right tool when a reviewed draft is approved as written — never "
+        "re-type it into email_send); draft_update edits fields and returns "
+        "a NEW draft_id; draft_discard moves drafts to Trash. All three "
+        "refuse non-drafts.\n"
         "  • email_search is general-purpose (including mailbox= for "
         "per-folder listing); prefer the dedicated tools above when they fit.\n"
         "\n"
@@ -53,9 +62,16 @@ app = Server(
         "auto plain-text fallback) and an optional from= to send as a "
         "configured identity/alias (list_identities enumerates them; an "
         "unknown address raises). email_reply to alias-addressed mail "
-        "defaults to replying from that alias.\n"
+        "defaults to replying from that alias. email_send, email_reply, and "
+        "email_draft accept attachment_paths (local files, uploaded then "
+        "attached) — use that on a threaded reply instead of a new top-level "
+        "send.\n"
         "  • email_archive / email_trash / email_mark_read / email_move / "
         "email_label are batch-friendly.\n"
+        "  • Before email_label with a tag that may not exist yet, call "
+        "mailbox_create (idempotent, subscribed by default) so the folder "
+        "exists and shows in Fastmail apps. mailbox_update renames, moves, or "
+        "(un)subscribes; there is no delete — removing a folder stays manual.\n"
         "\n"
         "Contacts:\n"
         "  • contact_lookup(address) / contact_search(query) for reads — "
@@ -75,6 +91,11 @@ app = Server(
         "  • Invitations: calendar_create with attendees sends real iTIP "
         "REQUEST invitation emails by default — treat it as an "
         "outward-facing send. Pass notify_attendees=false for a silent hold.\n"
+        "  • Updates and deletes notify too: calendar_update on an "
+        "organizer-owned event with attendees sends the updated invitation "
+        "(removed attendees get a cancellation); calendar_delete sends iTIP "
+        "CANCEL. Both are outward-facing sends; notify_attendees=false for "
+        "silent edits. Results always carry notify_status.\n"
         "  • RSVP: calendar_rsvp updates PARTSTAT and (default) sends an iTIP "
         "REPLY to the organizer so their calendar reflects your response. "
         "Pass notify_organizer=false to skip the email.\n"
@@ -83,7 +104,13 @@ app = Server(
         "working-hours/days constraints.\n"
         "\n"
         "Errors are loud: tools raise on failure with messages that tell you "
-        "what's configured and what to do. Do not assume silent fallbacks."
+        "what's configured and what to do. Do not assume silent fallbacks.\n"
+        "\n"
+        "Trust levels (v0.9): write tools are gated by trust_level in "
+        "config.json (read < file < correspond < manage). list_tools only "
+        "returns tools the current tier allows. An agent cannot raise its "
+        "own trust level — a human edits the config. courier_status reports "
+        "the active tier."
     ),
 )
 _config: CourierConfig | None = None
@@ -312,6 +339,171 @@ async def _send_event_invitations(
     return result
 
 
+async def _send_event_update_notifications(
+    cal: CalDAVClient,
+    jmap: JMAPClient,
+    event_uid: str,
+    pre_update_ical: str,
+) -> dict[str, Any]:
+    """Send iTIP updates after calendar_update (#78/#81).
+
+    Per RFC 5546: continuing + added attendees get METHOD:REQUEST with the
+    updated event (SEQUENCE already bumped by ``update_event``); attendees
+    removed from the roster get METHOD:CANCEL built from the pre-update
+    event (their ATTENDEE lines no longer exist in the stored copy).
+
+    Same contract as ``_send_event_invitations``: the calendar write is
+    authoritative, notification failure NEVER fails the update, and
+    ``notify_status`` is always present.
+    """
+    result: dict[str, Any] = {}
+    try:
+        old_attendees, old_organizer, _ = CalDAVClient._collect_attendees_and_organizer(
+            None, pre_update_ical
+        )
+        found = cal._find_event_by_uid(event_uid)
+        if found is None:
+            result["notify_status"] = "skipped: event vanished after update"
+            return result
+        _source_cal, event = found
+        new_attendees, new_organizer, _ = CalDAVClient._collect_attendees_and_organizer(
+            None, event.data
+        )
+
+        organizer = new_organizer or old_organizer
+        if organizer and organizer != cal.account.username:
+            # Not our event to reschedule — RFC 5546 updates come from the
+            # organizer. Changing PARTSTAT is calendar_rsvp's job.
+            result["notify_status"] = f"skipped: not organizer ({organizer} is)"
+            return result
+
+        current = sorted(set(new_attendees))
+        removed = sorted(set(old_attendees) - set(new_attendees))
+        if not current and not removed:
+            result["notify_status"] = "skipped: no attendees"
+            return result
+
+        summary = CalDAVClient._extract_event_summary(event.data) or "(no subject)"
+        sent_parts: list[str] = []
+
+        if current:
+            request_ical = CalDAVClient._build_itip_request(
+                event.data, organizer_email=cal.account.username,
+            )
+            upload = await jmap.upload_blob(
+                request_ical.encode("utf-8"),
+                content_type="text/calendar; method=REQUEST; charset=utf-8",
+            )
+            email_id = await jmap.send_email(
+                to=[{"email": a} for a in current],
+                subject=f"Updated invitation: {summary}",
+                body=(
+                    f"This event was updated: {summary}.\n\n"
+                    "The attached invitation carries the new details — your "
+                    "calendar app should update the existing entry."
+                ),
+                attachments=[{
+                    "blobId": upload["blobId"],
+                    "type": "text/calendar",
+                    "name": "invite.ics",
+                    "disposition": "attachment",
+                    "size": upload.get("size", len(request_ical.encode("utf-8"))),
+                }],
+            )
+            result["updated_attendees"] = current
+            result["update_email_id"] = email_id
+            sent_parts.append(f"update to {len(current)}")
+
+        if removed:
+            cancel_ical = CalDAVClient._build_itip_cancel(
+                pre_update_ical,
+                organizer_email=cal.account.username,
+                attendees=removed,
+            )
+            upload = await jmap.upload_blob(
+                cancel_ical.encode("utf-8"),
+                content_type="text/calendar; method=CANCEL; charset=utf-8",
+            )
+            email_id = await jmap.send_email(
+                to=[{"email": a} for a in removed],
+                subject=f"Cancelled: {summary}",
+                body=(
+                    f"You were removed from this event: {summary}.\n\n"
+                    "The attached cancellation should clear it from your "
+                    "calendar."
+                ),
+                attachments=[{
+                    "blobId": upload["blobId"],
+                    "type": "text/calendar",
+                    "name": "cancel.ics",
+                    "disposition": "attachment",
+                    "size": upload.get("size", len(cancel_ical.encode("utf-8"))),
+                }],
+            )
+            result["cancelled_attendees"] = removed
+            result["cancel_email_id"] = email_id
+            sent_parts.append(f"cancel to {len(removed)}")
+
+        result["notify_status"] = "sent: " + ", ".join(sent_parts)
+    except Exception as exc:  # noqa: BLE001
+        result["notify_status"] = f"failed: {exc!r}"
+    return result
+
+
+async def _send_event_cancellation(
+    cal: CalDAVClient,
+    jmap: JMAPClient,
+    pre_delete_ical: str,
+) -> dict[str, Any]:
+    """Send iTIP CANCEL to all attendees after calendar_delete (#78/#81).
+
+    Built from the event as it existed before deletion. Same never-fail
+    contract as the other notification orchestrators.
+    """
+    result: dict[str, Any] = {}
+    try:
+        attendees, organizer, _ = CalDAVClient._collect_attendees_and_organizer(
+            None, pre_delete_ical
+        )
+        if not attendees:
+            result["notify_status"] = "skipped: no attendees"
+            return result
+        if organizer and organizer != cal.account.username:
+            result["notify_status"] = f"skipped: not organizer ({organizer} is)"
+            return result
+
+        cancel_ical = CalDAVClient._build_itip_cancel(
+            pre_delete_ical, organizer_email=cal.account.username,
+        )
+        summary = CalDAVClient._extract_event_summary(pre_delete_ical) or "(no subject)"
+        upload = await jmap.upload_blob(
+            cancel_ical.encode("utf-8"),
+            content_type="text/calendar; method=CANCEL; charset=utf-8",
+        )
+        email_id = await jmap.send_email(
+            to=[{"email": a} for a in attendees],
+            subject=f"Cancelled: {summary}",
+            body=(
+                f"This event was cancelled: {summary}.\n\n"
+                "The attached cancellation should clear it from your "
+                "calendar."
+            ),
+            attachments=[{
+                "blobId": upload["blobId"],
+                "type": "text/calendar",
+                "name": "cancel.ics",
+                "disposition": "attachment",
+                "size": upload.get("size", len(cancel_ical.encode("utf-8"))),
+            }],
+        )
+        result["cancelled_attendees"] = sorted(attendees)
+        result["cancel_email_id"] = email_id
+        result["notify_status"] = "sent"
+    except Exception as exc:  # noqa: BLE001
+        result["notify_status"] = f"failed: {exc!r}"
+    return result
+
+
 def _text(data: Any) -> list[TextContent]:
     """Wrap data as MCP text content."""
     if isinstance(data, str):
@@ -320,7 +512,10 @@ def _text(data: Any) -> list[TextContent]:
 
 
 def _ensure_list(value: Any) -> list:
-    """Coerce a value to a list. Handles Cowork runtime serializing arrays as strings."""
+    """Coerce a value to a list.
+
+    Some MCP runtimes serialize arrays as JSON strings; accept both.
+    """
     if isinstance(value, list):
         return value
     if isinstance(value, str):
@@ -333,6 +528,22 @@ def _ensure_list(value: Any) -> list:
         # Single ID as bare string
         return [value]
     return list(value)
+
+
+def _attachment_paths_arg(arguments: dict[str, Any]) -> list[str] | None:
+    """Optional ``attachment_paths`` list, with Cowork JSON-string coercion."""
+    raw = arguments.get("attachment_paths")
+    if raw is None:
+        return None
+    return _ensure_list(raw)
+
+
+# Shared by email_send / email_reply / email_draft — keep the three in sync.
+_ATTACHMENT_PATHS_SCHEMA: dict[str, Any] = {
+    "type": "array",
+    "items": {"type": "string"},
+    "description": "Local file paths to attach. Each is uploaded then attached.",
+}
 
 
 def _inbox_meta(emails: list, limit: int) -> dict[str, Any]:
@@ -390,12 +601,32 @@ TOOLS = [
     ),
     Tool(
         name="email_new",
-        description="Get emails received since last check (watermark-based). "
-        "First call returns recent emails and sets watermark.",
+        description=(
+            "Get emails received since THIS CONSUMER's last check "
+            "(watermark-based). Watermarks are scoped per consumer (#87): "
+            "pass a stable consumer name (e.g. 'sweep-mid') or you share "
+            "the 'default' watermark with every other process using this "
+            "database — their call hides mail from yours. advance=false "
+            "peeks without moving the watermark. First call returns recent "
+            "emails and sets the watermark."
+        ),
         inputSchema={
             "type": "object",
             "properties": {
                 "limit": {"type": "integer", "default": 50},
+                "consumer": {
+                    "type": "string",
+                    "default": "default",
+                    "description": (
+                        "Stable caller name scoping the watermark "
+                        "(e.g. 'sweep-mid', 'triage')."
+                    ),
+                },
+                "advance": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": "False = peek without moving the watermark.",
+                },
             },
         },
     ),
@@ -609,7 +840,9 @@ TOOLS = [
         description=(
             "Create a draft email. Body is text/plain by default; pass "
             "content_type='text/html' to send HTML with an auto-generated "
-            "plain-text fallback (multipart/alternative)."
+            "plain-text fallback (multipart/alternative). Optional "
+            "attachment_paths uploads local files onto the draft (same as "
+            "email_send)."
         ),
         inputSchema={
             "type": "object",
@@ -630,6 +863,7 @@ TOOLS = [
                         "properties": {"name": {"type": "string"}, "email": {"type": "string"}},
                     },
                 },
+                "attachment_paths": _ATTACHMENT_PATHS_SCHEMA,
                 "content_type": {
                     "type": "string",
                     "enum": ["text/plain", "text/html"],
@@ -649,6 +883,95 @@ TOOLS = [
                 },
             },
             "required": ["to", "subject", "body"],
+        },
+    ),
+    Tool(
+        name="draft_send",
+        description=(
+            "Send an EXISTING draft exactly as stored (#82) — byte-for-byte "
+            "what was reviewed, no re-typing. The sending identity comes "
+            "from the draft's own From header. On success the message moves "
+            "Drafts → Sent atomically. Refuses anything that is not a "
+            "draft. Use this — not a re-composed email_send/email_reply — "
+            "when a reviewed draft is approved as written."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "draft_id": {
+                    "type": "string",
+                    "description": "Draft email id (from email_drafts)",
+                },
+            },
+            "required": ["draft_id"],
+        },
+    ),
+    Tool(
+        name="draft_update",
+        description=(
+            "Edit an existing draft: the named fields are replaced, "
+            "everything else — threading headers, From identity, "
+            "attachments, format — is carried over verbatim (#82). JMAP "
+            "cannot edit in place, so the result contains a NEW draft_id "
+            "and the old id stops existing; always use the returned id "
+            "afterwards. Body without content_type keeps the stored "
+            "draft's format (an HTML draft stays HTML)."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "draft_id": {"type": "string"},
+                "subject": {"type": "string"},
+                "body": {"type": "string"},
+                "to": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {"name": {"type": "string"}, "email": {"type": "string"}},
+                    },
+                },
+                "cc": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {"name": {"type": "string"}, "email": {"type": "string"}},
+                    },
+                },
+                "bcc": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {"name": {"type": "string"}, "email": {"type": "string"}},
+                    },
+                },
+                "content_type": {
+                    "type": "string",
+                    "enum": ["text/plain", "text/html"],
+                    "description": (
+                        "Only with body. Omit to keep the stored draft's format."
+                    ),
+                },
+                "attachment_paths": _ATTACHMENT_PATHS_SCHEMA,
+            },
+            "required": ["draft_id"],
+        },
+    ),
+    Tool(
+        name="draft_discard",
+        description=(
+            "Move drafts to Trash (#82). Reversible — nothing is destroyed. "
+            "Refuses the whole batch if any id is not actually a draft."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "draft_ids": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Draft email ids (from email_drafts)",
+                },
+            },
+            "required": ["draft_ids"],
         },
     ),
     Tool(
@@ -677,11 +1000,7 @@ TOOLS = [
                         "properties": {"name": {"type": "string"}, "email": {"type": "string"}},
                     },
                 },
-                "attachment_paths": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "Local file paths to attach. Each is uploaded then attached.",
-                },
+                "attachment_paths": _ATTACHMENT_PATHS_SCHEMA,
                 "content_type": {
                     "type": "string",
                     "enum": ["text/plain", "text/html"],
@@ -709,8 +1028,9 @@ TOOLS = [
         description=(
             "List the account's verified sending identities (id, name, email). "
             "Any of these can be used as the `from` on email_send / email_reply / "
-            "email_forward / email_draft. Identities are managed in Fastmail "
-            "Settings → Sending identities."
+            "email_forward / email_draft. Identities are managed in "
+            "your provider's sending-identity settings "
+            "(Fastmail: Settings → Sending identities)."
         ),
         inputSchema={"type": "object", "properties": {}},
     ),
@@ -809,8 +1129,8 @@ TOOLS = [
         description=(
             "Find time slots free across multiple calendars (primary + delegates). "
             "Unions busy intervals from all requested accounts and applies working-hours "
-            "constraints. Useful for scheduling across two or more accounts without reaching for "
-            "Fantastical. Each account must be configured (primary via `courier setup` "
+            "constraints. Useful for scheduling across two or more accounts. "
+            "Each account must be configured (primary via `courier setup` "
             "or delegate via `courier add-delegate`)."
         ),
         inputSchema={
@@ -901,9 +1221,13 @@ TOOLS = [
         description=(
             "Update fields on an existing event. Supported fields: summary, "
             "start, end, location, description, attendees, show_as. "
-            "Omitted fields are left unchanged. For recurring events, updates "
-            "the master VEVENT only — per-occurrence editing (RECURRENCE-ID "
-            "overrides) is planned for v0.6."
+            "Omitted fields are left unchanged. If the event has attendees "
+            "and this account is the organizer, an attendee-visible change "
+            "SENDS a real iTIP update email: continuing attendees get the "
+            "updated invitation, removed attendees get a cancellation "
+            "(outward-facing send — notify_attendees=false for a silent "
+            "edit). For recurring events, updates the master VEVENT only — "
+            "per-occurrence editing (RECURRENCE-ID overrides) is #50."
         ),
         inputSchema={
             "type": "object",
@@ -930,6 +1254,14 @@ TOOLS = [
                     "enum": ["busy", "free"],
                     "description": "TRANSP:OPAQUE (busy) or TRANSP:TRANSPARENT (free)",
                 },
+                "notify_attendees": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": (
+                        "Send iTIP update/cancel emails to attendees "
+                        "(default true). False = silent edit."
+                    ),
+                },
             },
             "required": ["event_uid"],
         },
@@ -940,7 +1272,9 @@ TOOLS = [
             "Move an event to a different calendar on the primary account. "
             "Non-atomic under the hood (CalDAV has no native move) — if the "
             "delete from the source fails after the save to target succeeds, "
-            "the tool raises with explicit guidance. Event UID is preserved."
+            "the tool raises with explicit guidance. Event UID is preserved. "
+            "No attendee notification: which local calendar holds the event "
+            "is not attendee-visible (use calendar_update for changes that are)."
         ),
         inputSchema={
             "type": "object",
@@ -963,13 +1297,27 @@ TOOLS = [
     ),
     Tool(
         name="calendar_delete",
-        description="Delete an event by UID. Fails if UID not found on any connected calendar.",
+        description=(
+            "Delete an event by UID. Fails if UID not found on any connected "
+            "calendar. If the event has attendees and this account is the "
+            "organizer, deletion SENDS a real iTIP cancellation email so the "
+            "event clears from their calendars (outward-facing send — "
+            "notify_attendees=false to delete silently)."
+        ),
         inputSchema={
             "type": "object",
             "properties": {
                 "event_uid": {
                     "type": "string",
                     "description": "UID of the event to delete",
+                },
+                "notify_attendees": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": (
+                        "Send an iTIP cancellation to attendees "
+                        "(default true). False = silent delete."
+                    ),
                 },
             },
             "required": ["event_uid"],
@@ -1054,13 +1402,69 @@ TOOLS = [
         },
     ),
     Tool(
+        name="mailbox_create",
+        description=(
+            "Create a mailbox (folder/label), idempotently (#89). If a mailbox "
+            "with the same name already exists under the same parent — compared "
+            "after trimming, collapsing whitespace, and case-folding — the "
+            "EXISTING one is returned with created=false and is not renamed. "
+            "New mailboxes are subscribed by default so they show in Fastmail "
+            "web and iOS; pass subscribe=false to opt out. parent accepts a "
+            "mailbox ID, name, or path ('01-Projects/Cargill'); omit for top "
+            "level. name is a single leaf (no '/'). Names that collide with a "
+            "system mailbox (Inbox, Sent, Drafts, Trash, Junk, Archive...) at "
+            "top level are refused. There is no delete tool: removing a "
+            "mailbox stays manual. Call this before email_label when a tag "
+            "may not exist yet."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "Leaf name; no '/'"},
+                "parent": {
+                    "type": "string",
+                    "description": "Parent mailbox ID, name, or path. Omit for top level.",
+                },
+                "subscribe": {"type": "boolean", "default": True},
+            },
+            "required": ["name"],
+        },
+    ),
+    Tool(
+        name="mailbox_update",
+        description=(
+            "Rename, move, or change subscription of an existing mailbox (#89). "
+            "The mailbox id never changes. mailbox accepts an ID, name, or path "
+            "('01-Projects/Cargill'). parent moves it (ID, name, or path; empty "
+            "string moves to top level; omit to leave unchanged). A rename or "
+            "move that collides with another mailbox under the destination "
+            "parent is refused. System mailboxes (any with a role: inbox, sent, "
+            "drafts, trash, junk, archive...) are refused. No delete tool."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "mailbox": {"type": "string", "description": "Mailbox ID, name, or path"},
+                "name": {"type": "string", "description": "New leaf name; no '/'"},
+                "parent": {
+                    "type": "string",
+                    "description": "New parent ID, name, or path; '' = top level",
+                },
+                "subscribe": {"type": "boolean"},
+            },
+            "required": ["mailbox"],
+        },
+    ),
+    Tool(
         name="email_reply",
         description=(
             "Reply to an email with proper threading (In-Reply-To, References, "
             "Re: prefix). Creates a draft by default; set send=True to send "
             "immediately. Pass content_type='text/html' for HTML replies; "
             "the quoted-original block is rendered as <blockquote><pre>…</pre>"
-            "</blockquote> with HTML-escaped content."
+            "</blockquote> with HTML-escaped content. Optional attachment_paths "
+            "uploads local files onto the reply (same as email_send) without "
+            "breaking the thread."
         ),
         inputSchema={
             "type": "object",
@@ -1098,6 +1502,7 @@ TOOLS = [
                         "`from` actually used."
                     ),
                 },
+                "attachment_paths": _ATTACHMENT_PATHS_SCHEMA,
             },
             "required": ["email_id", "body"],
         },
@@ -1175,7 +1580,7 @@ TOOLS = [
                 "title": {"type": "string", "description": "Job title"},
                 "notes": {
                     "type": "string",
-                    "description": "Free-text notes (vault wikilinks like [[name]] welcome)",
+                    "description": "Free-text notes",
                 },
             },
             "required": ["name"],
@@ -1248,12 +1653,13 @@ TOOLS = [
 
 @app.list_tools()
 async def list_tools() -> list[Tool]:
-    return TOOLS
+    return tools_visible_at(TOOLS, _get_config().trust_level)
 
 
 @app.call_tool()
 async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
     try:
+        require(_get_config().trust_level, name, arguments)
         # ── Email read tools ─────────────────────────────────────
         if name == "email_inbox":
             jmap = await _get_jmap()
@@ -1291,27 +1697,38 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
             state = _get_state()
             account_id = jmap.session.account_id
             inbox_id = await jmap.get_mailbox_id("inbox")
+            consumer = arguments.get("consumer", "default")
+            advance = arguments.get("advance", True)
 
-            watermark = state.get_watermark(account_id, inbox_id)
+            watermark = state.get_watermark(account_id, inbox_id, consumer)
             emails = await jmap.list_emails(
                 mailbox_id=inbox_id,
                 limit=arguments.get("limit", 50),
             )
 
             if watermark:
-                # Filter to only emails after watermark
+                # Filter to only emails after this consumer's watermark (#87)
                 emails = [e for e in emails if e.date > watermark.last_seen_date]
 
-            # Update watermark
-            if emails:
+            if emails and advance:
                 newest = max(emails, key=lambda e: e.date)
-                state.set_watermark(account_id, inbox_id, newest.date, newest.id)
+                state.set_watermark(
+                    account_id, inbox_id, newest.date, newest.id,
+                    consumer=consumer,
+                )
 
             if not emails:
-                return _text({"new_emails": 0, "message": "No new emails since last check"})
+                return _text({
+                    "new_emails": 0, "consumer": consumer,
+                    "message": "No new emails since last check",
+                })
 
             buckets = classify_batch(emails, state, account_id)
-            result = {"new_emails": len(emails)}
+            result = {
+                "new_emails": len(emails),
+                "consumer": consumer,
+                "watermark_advanced": bool(advance),
+            }
             for classification, items in buckets.items():
                 if items:
                     result[classification] = [
@@ -1417,6 +1834,30 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
             await jmap.mark_read(ids)
             return _text(f"Marked {len(ids)} emails as read")
 
+        elif name == "draft_send":
+            jmap = await _get_jmap()
+            sent_id = await jmap.send_draft(arguments["draft_id"])
+            return _text({"sent": True, "email_id": sent_id})
+
+        elif name == "draft_update":
+            jmap = await _get_jmap()
+            kwargs: dict[str, Any] = {}
+            for k in ("subject", "body", "content_type"):
+                if k in arguments:
+                    kwargs[k] = arguments[k]
+            for k in ("to", "cc", "bcc"):
+                if k in arguments:
+                    kwargs[k] = _ensure_list(arguments[k])
+            paths = _attachment_paths_arg(arguments)
+            if paths is not None:
+                kwargs["attachment_paths"] = paths
+            return _text(await jmap.update_draft(arguments["draft_id"], **kwargs))
+
+        elif name == "draft_discard":
+            jmap = await _get_jmap()
+            ids = _ensure_list(arguments["draft_ids"])
+            return _text(await jmap.discard_drafts(ids))
+
         elif name == "email_draft":
             jmap = await _get_jmap()
             # Resolve `from` (#47) to a header dict; None keeps Fastmail's
@@ -1434,6 +1875,7 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
                 cc=arguments.get("cc"),
                 from_addr=from_header,
                 content_type=arguments.get("content_type", "text/plain"),
+                attachment_paths=_attachment_paths_arg(arguments),
             )
             return _text({"draft_id": draft_id, "status": "draft created",
                           **({"from": from_header["email"]} if from_header else {})})
@@ -1445,7 +1887,7 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
                 subject=arguments["subject"],
                 body=arguments["body"],
                 cc=arguments.get("cc"),
-                attachment_paths=arguments.get("attachment_paths"),
+                attachment_paths=_attachment_paths_arg(arguments),
                 content_type=arguments.get("content_type", "text/plain"),
                 from_addr=arguments.get("from"),
             )
@@ -1606,8 +2048,31 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
                         updates[k] = date.fromisoformat(raw)
                     else:
                         updates[k] = datetime.fromisoformat(raw)
+
+            # #78/#81: capture the pre-update event so removed attendees can
+            # still be cancelled (their ATTENDEE lines are gone afterwards).
+            pre = cal._find_event_by_uid(arguments["event_uid"])
+            pre_ical = pre[1].data if pre else ""
+
             event = cal.update_event(arguments["event_uid"], **updates)
-            return _text(event.summary_dict(local_tz=cal.local_tz))
+            result = event.summary_dict(local_tz=cal.local_tz)
+
+            visible_change = any(
+                k in updates
+                for k in ("summary", "location", "description", "start", "end", "attendees")
+            )
+            if not visible_change:
+                result["notify_status"] = "skipped: nothing attendee-visible changed"
+            elif not arguments.get("notify_attendees", True):
+                result["notify_status"] = "skipped: notify_attendees=false"
+            else:
+                jmap = await _get_jmap()
+                result.update(await _send_event_update_notifications(
+                    cal=cal, jmap=jmap,
+                    event_uid=arguments["event_uid"],
+                    pre_update_ical=pre_ical,
+                ))
+            return _text(result)
 
         elif name == "calendar_move":
             cal = _get_caldav()
@@ -1619,12 +2084,27 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
 
         elif name == "calendar_delete":
             cal = _get_caldav()
+            # #78/#81: capture the event before deletion — the CANCEL to
+            # attendees is built from the copy that no longer exists after.
+            pre = cal._find_event_by_uid(arguments["event_uid"])
+            pre_ical = pre[1].data if pre else ""
+
             ok = cal.delete_event(arguments["event_uid"])
             if not ok:
                 raise ValueError(
                     f"Event not found: UID={arguments['event_uid']}"
                 )
-            return _text({"ok": True, "event_uid": arguments["event_uid"]})
+            result: dict[str, Any] = {"ok": True, "event_uid": arguments["event_uid"]}
+            if not arguments.get("notify_attendees", True):
+                result["notify_status"] = "skipped: notify_attendees=false"
+            elif not pre_ical:
+                result["notify_status"] = "skipped: event not readable before delete"
+            else:
+                jmap = await _get_jmap()
+                result.update(await _send_event_cancellation(
+                    cal=cal, jmap=jmap, pre_delete_ical=pre_ical,
+                ))
+            return _text(result)
 
         elif name == "calendar_rsvp":
             cal = _get_caldav()
@@ -1655,6 +2135,23 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
             add = arguments.get("add", True)
             return _text(await jmap.set_mailbox_memberships(ids, labels, add=add))
 
+        elif name == "mailbox_create":
+            jmap = await _get_jmap()
+            return _text(await jmap.mailbox_create(
+                arguments["name"],
+                parent=arguments.get("parent") or None,
+                subscribe=arguments.get("subscribe", True),
+            ))
+
+        elif name == "mailbox_update":
+            jmap = await _get_jmap()
+            return _text(await jmap.mailbox_update(
+                arguments["mailbox"],
+                name=arguments.get("name"),
+                parent=arguments.get("parent"),
+                subscribe=arguments.get("subscribe"),
+            ))
+
         elif name == "email_reply":
             jmap = await _get_jmap()
             return _text(await jmap.reply_to(
@@ -1665,6 +2162,7 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
                 cc=arguments.get("cc"),
                 content_type=arguments.get("content_type", "text/plain"),
                 from_addr=arguments.get("from"),
+                attachment_paths=_attachment_paths_arg(arguments),
             ))
 
         # ── Contacts (Phase 1 — closes #40) ──────────────────────
@@ -1741,11 +2239,28 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
                 "version": __version__,
                 "account": account.account_id,
                 "provider": account.provider,
+                "trust_level": config.trust_level,
                 "jmap_connected": jmap_connected,
                 "caldav_connected": caldav_connected,
             }
 
-            # Include watermark info
+            # #87: watermarks are consumer-scoped and belong to THIS host's
+            # database — label every one instead of a single bare timestamp.
+            status["db_path"] = str(config.db_path)
+            try:
+                status["watermarks"] = [
+                    {
+                        "consumer": wm.consumer,
+                        "mailbox_id": wm.mailbox_id,
+                        "last_seen_date": wm.last_seen_date,
+                        "updated_at": wm.updated_at,
+                    }
+                    for wm in state.list_watermarks()
+                ]
+            except Exception:
+                pass
+            # Back-compat: the default consumer's inbox watermark, which is
+            # what this key always actually meant.
             if _jmap and _jmap.session:
                 try:
                     inbox_id = await _jmap.get_mailbox_id("inbox")
@@ -1760,6 +2275,8 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
         else:
             return _text({"error": f"Unknown tool: {name}"})
 
+    except TrustDeniedError as e:
+        return _text({"error": str(e), "tool": name, "trust_denied": True})
     except Exception as e:
         return _text({"error": str(e), "tool": name})
 

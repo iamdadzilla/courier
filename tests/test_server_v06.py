@@ -485,6 +485,7 @@ def _status_patches(jmap_behavior, caldav_behavior):
     mock_account = MagicMock(account_id="fastmail", provider="fastmail")
     mock_config = MagicMock()
     mock_config.get_account.return_value = mock_account
+    mock_config.trust_level = "manage"
     mock_state = MagicMock()
     mock_state.get_watermark.return_value = None
 

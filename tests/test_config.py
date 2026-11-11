@@ -59,6 +59,19 @@ class TestCourierConfigSaveLoad:
         cfg.save(deep)
         assert deep.exists()
 
+    def test_save_writes_mode_0600(self, tmp_config):
+        """Tokens live in config.json — must not be world-readable."""
+        cfg = CourierConfig()
+        cfg.save(tmp_config)
+        assert tmp_config.stat().st_mode & 0o777 == 0o600
+
+    def test_save_tightens_existing_world_readable_file(self, tmp_config):
+        tmp_config.write_text("{}")
+        tmp_config.chmod(0o644)
+        assert tmp_config.stat().st_mode & 0o777 == 0o644
+        CourierConfig().save(tmp_config)
+        assert tmp_config.stat().st_mode & 0o777 == 0o600
+
     def test_multiple_accounts(self, tmp_config):
         cfg = CourierConfig(
             accounts={

@@ -63,6 +63,7 @@ The codebase is a flat package under `src/courier/`. The dependency graph runs o
 
 4. **Config** (`config.py`)
    - JSON config at `~/.config/courier/config.json`. `AccountConfig` holds **two** credentials per account: a JMAP API token (`api_token`) for email and a CalDAV app password (`app_password`) for calendar — Fastmail issues these separately.
+   - `trust_level` (v0.9 / #66) is a single top-level value: `read` / `file` / `correspond` / `manage`. Missing field → `manage`. New `courier setup` → `file`. The choke point is `courier.trust`; no MCP tool mutates it.
    - `db_path` defaults to `~/.config/courier/courier.db`.
 
 5. **Surfaces** (`cli.py`, `server.py`, `client.py`)
@@ -71,8 +72,8 @@ The codebase is a flat package under `src/courier/`. The dependency graph runs o
    - `client.py` runs one private `asyncio` event loop per `Client` instance, reusing the underlying httpx session across calls. Lazy connect (no network at construction); `status()` is the one method that deliberately attempts the connect and swallows failures into a `False` flag. Reads/writes the same `courier.db` watermark rows the MCP server uses — library and MCP runs don't double-fetch.
 
 6. **Roadmap renderer** (`roadmap.py`, `docs/`)
-   - Pure functions, no network. Parses `CHANGELOG.md` (shipped tools per version), `docs/roadmap-planned.yaml` (editorial planned rows), and `src/courier/server.py`'s `TOOLS` list (drift check) and emits a markdown file consumed by the Knowledge vault at `Tech/Courier/courier-roadmap.md`.
-   - Driven by `scripts/launchd/net.jperry.courier-roadmap-sync.plist.template` every 15 minutes. `docs/ROADMAP.md` is **regenerated output, not source** — its top-of-file banner warns against hand-editing. Planned rows go in `docs/roadmap-planned.yaml`; shipped rows come from `CHANGELOG.md`.
+   - Pure functions, no network. Parses `CHANGELOG.md` (shipped tools per version), `docs/roadmap-planned.yaml` (editorial planned rows), and `src/courier/server.py`'s `TOOLS` list (drift check) and emits `docs/ROADMAP.md`.
+   - CI (`.github/workflows/roadmap.yml`) regenerates on push to main. Maintainer-only macOS copy examples live under `examples/macos/`. `docs/ROADMAP.md` is **regenerated output, not source** — its top-of-file banner warns against hand-editing. Planned rows go in `docs/roadmap-planned.yaml`; shipped rows come from `CHANGELOG.md`.
 
 ### A few load-bearing conventions
 

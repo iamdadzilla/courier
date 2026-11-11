@@ -1,16 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  Courier JMAP push-watch daemon — local launchd agent (issue #67).
+  Courier JMAP push-watch daemon — EXAMPLE launchd agent (issue #67).
 
-  Keeps a persistent SSE connection to Fastmail's JMAP event-source endpoint
-  and fires __EXEC__ within ~5 s of new mail addressed to __TO__ (and
-  optionally from an allowlisted sender __FROM_ALLOW__). Reconnects with
-  exponential backoff and catches up on missed mail after every reconnect.
-  KeepAlive=true so launchd restarts the daemon if it ever exits cleanly
-  or crashes.
+  Maintainer / example only. Keeps a persistent SSE connection to Fastmail's
+  JMAP event-source endpoint and fires __EXEC__ within ~5 s of new mail
+  addressed to __TO__ (optional sender allowlist __FROM_ALLOW__).
 
-  Template substitutions to perform before installing:
+  Template substitutions before installing:
     __COURIER_BIN__   → absolute path to the `courier` executable
                         (e.g. /Users/you/.venv/bin/courier)
     __TO__            → recipient address to watch (e.g. assistant@example.com)
@@ -18,26 +15,25 @@
                         from-allow argument pair (two array entries below)
                         entirely to accept all senders
     __EXEC__          → absolute path to the handler script
-                        (e.g. /Users/you/Repos/responder/respond.sh)
+                        (e.g. /Users/you/bin/on-new-mail.sh)
 
   Install:
-    cp scripts/launchd/net.jperry.courier-watch.plist.template \
-       ~/Library/LaunchAgents/net.jperry.courier-watch.plist
+    cp examples/macos/launchd/ai.courier.watch.plist.template \
+       ~/Library/LaunchAgents/ai.courier.watch.plist
     # edit the copy — replace every __PLACEHOLDER__
-    launchctl load ~/Library/LaunchAgents/net.jperry.courier-watch.plist
+    launchctl load ~/Library/LaunchAgents/ai.courier.watch.plist
 
   Uninstall:
-    launchctl unload ~/Library/LaunchAgents/net.jperry.courier-watch.plist
-    rm ~/Library/LaunchAgents/net.jperry.courier-watch.plist
+    launchctl unload ~/Library/LaunchAgents/ai.courier.watch.plist
+    rm ~/Library/LaunchAgents/ai.courier.watch.plist
 
-  At cutover: retire any 10-minute poll cron that previously drove the
-  same handler. Running both the watcher and the poller simultaneously
-  double-processes mail and will produce duplicate drafts / replies.
+  Do not run this watcher alongside another poller that handles the same
+  mail — you will double-process it.
 -->
 <plist version="1.0">
   <dict>
     <key>Label</key>
-    <string>net.jperry.courier-watch</string>
+    <string>ai.courier.watch</string>
 
     <key>ProgramArguments</key>
     <array>

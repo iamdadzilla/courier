@@ -6,7 +6,7 @@ Reads:
   - ``src/courier/server.py`` — current ``TOOLS`` list for drift cross-check
   - ``pyproject.toml`` — current published version
 
-Emits a markdown document suitable for ``Tech/Courier/courier-roadmap.md``.
+Emits a markdown document suitable for ``docs/ROADMAP.md``.
 
 Pure functions — no network. A separate follow-up may add ``gh`` issue
 fetching for bug rows. This module is deliberately dependency-light; only
@@ -129,11 +129,10 @@ def current_tools_from_server_py(path: Path) -> set[str]:
 # ── Renderer ────────────────────────────────────────────────────────
 
 
-_BANNER = """> 🤖 Auto-generated from `~/Repos/courier`. Don't hand-edit — a launchd
-> agent sweeps this file like a Roomba every 15 minutes, and your edits
-> will end up in the dust bin along with the cheerios. Instead:
+_BANNER = """> Auto-generated. Do not hand-edit — CI regenerates this file when
+> CHANGELOG, planned yaml, server tools, or the package version change.
 > - Planned rows → edit `docs/roadmap-planned.yaml`
-> - Shipped rows → update `CHANGELOG.md` (you do this per release anyway)
+> - Shipped rows → update `CHANGELOG.md`
 > - Bugs / enhancements → [open or close a GitHub issue](https://github.com/iamdadzilla/courier/issues)
 >
 > Last regenerated: {timestamp}"""
@@ -148,7 +147,7 @@ def render_markdown(
 ) -> str:
     """Render the full roadmap markdown.
 
-    - Banner at the top (Roomba callback per `courier design discussions.md`).
+    - Banner at the top (do-not-hand-edit warning).
     - Shipped section driven by ``changelog`` entries.
     - Planned section driven by ``planned.releases``; features already in
       ``changelog`` are dropped to avoid duplication.

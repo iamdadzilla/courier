@@ -173,6 +173,7 @@ class TestStatus:
             s = c.status()
             assert s == {
                 "account": "fastmail",
+                "trust_level": "manage",
                 "jmap_connected": True,
                 "caldav_connected": True,
             }

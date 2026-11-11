@@ -8,6 +8,7 @@ Usage:
     courier sent               Recently sent messages (last 7 days)
     courier digest <thread>    Quote-stripped, budgeted thread digest
     courier forward <id> <to>  Forward an email (draft by default)
+    courier reply <id> [body]  Reply (draft by default; --attach PATH, --send)
     courier rsvp <uid> <resp>  Respond to a calendar invite
     courier read <email_id>    Read a specific email
     courier today              Today's calendar
@@ -27,11 +28,13 @@ import signal
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .config import AccountConfig, CourierConfig, get_config_dir
 from .jmap import JMAPClient
 from .state import StateStore
 from .triage import classify_batch
+from .trust import DEFAULT_SETUP, TrustDeniedError, require
 from .watch import build_watcher
 
 
@@ -39,8 +42,70 @@ def _print_json(data):
     print(json.dumps(data, indent=2, default=str))
 
 
+def suggested_timezone(existing: str | None = None) -> str:
+    """Best IANA timezone guess: existing account, else the host's zone.
+
+    Never silently invent ``America/Chicago``. An empty return means
+    the caller must collect an explicit value.
+    """
+    if existing:
+        return existing
+    try:
+        tz = datetime.now().astimezone().tzinfo
+        key = getattr(tz, "key", None)
+        if isinstance(key, str) and key:
+            return key
+        if tz is timezone.utc:
+            return "UTC"
+    except Exception:
+        pass
+    return ""
+
+
+def prompt_timezone(existing: str | None = None) -> str:
+    """Ask for an IANA timezone; validate before returning."""
+    suggestion = suggested_timezone(existing)
+    if suggestion:
+        raw = input(
+            f"Timezone (IANA, e.g. America/New_York, Europe/London) [{suggestion}]: "
+        ).strip()
+        tz = raw or suggestion
+    else:
+        raw = input(
+            "Timezone (IANA, e.g. America/New_York, Europe/London, UTC): "
+        ).strip()
+        tz = raw
+    if not tz:
+        raise ValueError(
+            "Timezone is required. Use an IANA name such as America/New_York."
+        )
+    try:
+        ZoneInfo(tz)
+    except ZoneInfoNotFoundError:
+        raise ValueError(
+            f"Unknown timezone {tz!r}. Use an IANA name such as America/New_York."
+        ) from None
+    return tz
+
+
+def _check_trust(tool: str, arguments: dict | None = None) -> None:
+    """CLI choke point — same map as MCP / library."""
+    config = CourierConfig.load()
+    try:
+        require(config.trust_level, tool, arguments)
+    except TrustDeniedError as e:
+        print(e, file=sys.stderr)
+        sys.exit(1)
+
+
 async def cmd_setup(args):
-    """Interactive account setup."""
+    """Interactive account setup.
+
+    Merges into an existing config so re-running setup does not wipe
+    other accounts or ``delegate_accounts``. Brand-new configs get
+    ``trust_level=file``; existing configs keep their current level
+    (missing field already loaded as ``manage``).
+    """
     print("Courier Setup — Fastmail Account")
     print("=" * 40)
     print()
@@ -55,9 +120,18 @@ async def cmd_setup(args):
     print("   Create new → any name, allow CalDAV access")
     print()
 
+    existing = CourierConfig.load()
+    is_new = not existing.accounts
+    prior = existing.accounts.get("fastmail")
+
     username = input("Fastmail username (email): ").strip()
     token = getpass.getpass("API token (for email): ").strip()
     app_pw = getpass.getpass("App password (for calendar): ").strip()
+    try:
+        tz = prompt_timezone(prior.timezone if prior else None)
+    except ValueError as e:
+        print(f"  Failed: {e}")
+        return
 
     account = AccountConfig(
         account_id="fastmail",
@@ -65,6 +139,7 @@ async def cmd_setup(args):
         api_token=token,
         app_password=app_pw,
         username=username,
+        timezone=tz,
     )
 
     # Test connection
@@ -93,13 +168,20 @@ async def cmd_setup(args):
             print(f"  Failed: {e}")
             print("  Calendar features won't work until this is fixed.")
 
-    # Save config
-    config = CourierConfig(
-        accounts={"fastmail": account},
-        default_account="fastmail",
-    )
-    config.save()
+    existing.accounts["fastmail"] = account
+    if not existing.default_account:
+        existing.default_account = "fastmail"
+    if is_new:
+        existing.trust_level = DEFAULT_SETUP
+    existing.save()
     print(f"\nConfig saved to {get_config_dir() / 'config.json'}")
+    print(f"  trust_level={existing.trust_level}  timezone={account.timezone}")
+    if existing.trust_level == DEFAULT_SETUP:
+        print(
+            "  MCP write tools are gated at 'file' (archive/move/label/drafts). "
+            "Raise trust_level in config.json to correspond or manage for "
+            "sends and deletes — an agent cannot raise it."
+        )
     print("Ready. Try: courier inbox")
 
 
@@ -334,6 +416,7 @@ async def cmd_digest(args):
 
 async def cmd_forward(args):
     """Forward an email, re-attaching the original as .eml by default."""
+    _check_trust("email_forward", {"send": bool(args.send)})
     config = CourierConfig.load()
     account = config.get_account()
 
@@ -584,6 +667,7 @@ async def cmd_free_both(args):
 
 async def cmd_update(args):
     """Update fields on an existing event (v0.5)."""
+    _check_trust("calendar_update")
     from datetime import date as _date
     from datetime import datetime as _datetime
 
@@ -626,6 +710,7 @@ async def cmd_update(args):
 
 async def cmd_move_event(args):
     """Move an event to a different calendar on the primary account (v0.5)."""
+    _check_trust("calendar_move")
     from .cal import CalDAVClient
 
     config = CourierConfig.load()
@@ -639,6 +724,7 @@ async def cmd_move_event(args):
 
 async def cmd_delete(args):
     """Delete an event by UID (v0.5)."""
+    _check_trust("calendar_delete")
     from .cal import CalDAVClient
 
     config = CourierConfig.load()
@@ -689,6 +775,7 @@ async def cmd_roadmap(args):
 
 async def cmd_rsvp(args):
     """Respond to a calendar invite."""
+    _check_trust("calendar_rsvp")
     from .cal import CalDAVClient
 
     config = CourierConfig.load()
@@ -712,6 +799,7 @@ async def cmd_status(args):
         print(f"Account: {aid}")
         print(f"  Provider: {account.provider}")
         print(f"  Username: {account.username}")
+        print(f"  Trust level: {config.trust_level}")
 
         # Test JMAP
         try:
@@ -782,6 +870,7 @@ async def cmd_mailboxes(args):
 
 async def cmd_move(args):
     """Move email(s) to a folder."""
+    _check_trust("email_move")
     config = CourierConfig.load()
     account = config.get_account()
     async with JMAPClient(account) as jmap:
@@ -790,6 +879,7 @@ async def cmd_move(args):
 
 
 async def cmd_label(args):
+    _check_trust("email_label")
     config = CourierConfig.load()
     account = config.get_account()
     async with JMAPClient(account) as jmap:
@@ -801,6 +891,7 @@ async def cmd_label(args):
 
 
 async def cmd_reply(args):
+    _check_trust("email_reply", {"send": bool(args.send)})
     config = CourierConfig.load()
     account = config.get_account()
 
@@ -818,12 +909,14 @@ async def cmd_reply(args):
             send=args.send,
             include_quote=args.include_quote,
             content_type="text/html" if args.html else "text/plain",
+            attachment_paths=args.attachment_paths,
         )
         print(f"Reply {result['status']}: {result['id']}")
 
 
 async def cmd_test_cleanup(args):
     """Sweep stray E2E + probe artifacts (default prefix: '[courier-') to Trash."""
+    _check_trust("email_trash")
     config = CourierConfig.load()
     account = config.get_account()
     async with JMAPClient(account) as jmap:
@@ -1021,6 +1114,13 @@ def main():
         "--html",
         action="store_true",
         help="Send body as text/html with auto-generated plain-text fallback",
+    )
+    p.add_argument(
+        "--attach",
+        action="append",
+        dest="attachment_paths",
+        metavar="PATH",
+        help="Local file to attach (repeatable). Same as email_send attachment_paths.",
     )
 
     # test-cleanup

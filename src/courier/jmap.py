@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import contextlib
 import html as _html
+import mimetypes
+import os
 import re
 from dataclasses import dataclass, field, fields
 from datetime import datetime, timezone
@@ -913,6 +915,217 @@ class JMAPClient:
             raise RuntimeError(f"Mailbox create failed ({err_type}): {err_desc}")
         return created["new"]["id"]
 
+    # ── Mailbox create / update (v0.9.6, #89) ────────────────────────
+
+    # RFC 8621 §2 role names plus the ones Fastmail adds. A user-created
+    # top-level folder may not shadow any of these.
+    _RESERVED_ROLE_NAMES = frozenset({
+        "all", "archive", "drafts", "flagged", "important", "inbox",
+        "junk", "sent", "subscribed", "trash",
+    })
+
+    @staticmethod
+    def _normalize_mailbox_name(name: str) -> str:
+        """Trim and collapse internal whitespace runs to one space.
+
+        This is the form a new name is *stored* in. Comparison also
+        casefolds (see ``_mailbox_name_key``).
+        """
+        if not isinstance(name, str):
+            raise ValueError(f"Mailbox name must be a string, got {type(name).__name__}")
+        cleaned = " ".join(name.split())
+        if not cleaned:
+            raise ValueError("Mailbox name must not be empty")
+        if "/" in cleaned:
+            raise ValueError(
+                f"Mailbox name {name!r} contains '/', which is the path separator. "
+                "Pass the leaf name in `name` and the containing folder in `parent`."
+            )
+        return cleaned
+
+    @staticmethod
+    def _mailbox_name_key(name: str) -> str:
+        """Duplicate-comparison key: trimmed, whitespace-collapsed, casefolded."""
+        return " ".join(name.split()).casefold()
+
+    @staticmethod
+    def _mailbox_view(
+        mailboxes: list[dict[str, Any]], mailbox_id: str
+    ) -> dict[str, Any]:
+        mb = next(m for m in mailboxes if m["id"] == mailbox_id)
+        return {
+            "id": mb["id"],
+            "name": mb.get("name", ""),
+            "path": JMAPClient._compute_path(mb["id"], mailboxes),
+            "parent_id": mb.get("parentId") or "",
+            "isSubscribed": bool(mb.get("isSubscribed")),
+        }
+
+    @staticmethod
+    def _check_mailbox_name_free(
+        key: str,
+        display: str,
+        parent_id: str | None,
+        mailboxes: list[dict[str, Any]],
+        exclude_id: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Check ``key`` against the siblings under ``parent_id``.
+
+        Returns the matching non-role sibling (a duplicate), or None if the
+        name is free. Raises ValueError for a role-mailbox collision at top
+        level — those are never duplicates to reuse, always errors.
+        """
+        siblings = [
+            m for m in mailboxes
+            if (m.get("parentId") or None) == (parent_id or None) and m["id"] != exclude_id
+        ]
+        if not parent_id:
+            reserved = set(JMAPClient._RESERVED_ROLE_NAMES)
+            for m in siblings:
+                if m.get("role"):
+                    reserved.add(JMAPClient._mailbox_name_key(m.get("name", "")))
+                    reserved.add(str(m["role"]).casefold())
+            if key in reserved:
+                raise ValueError(
+                    f"Refusing {display!r}: it collides with a system (role) mailbox "
+                    "at top level. Pick a different name or put it under a parent folder."
+                )
+        for m in siblings:
+            if JMAPClient._mailbox_name_key(m.get("name", "")) == key:
+                return m
+        return None
+
+    @staticmethod
+    def _raise_mailbox_set_error(action: str, err: Any) -> None:
+        err_type = err.get("type", "unknown") if isinstance(err, dict) else "unknown"
+        desc = err.get("description") if isinstance(err, dict) else None
+        desc = desc or (err if not isinstance(err, dict) else "no description")
+        msg = f"Mailbox {action} failed ({err_type}): {desc}"
+        if err_type in ("forbidden", "accountReadOnly", "readOnly"):
+            msg += (
+                ". The configured Fastmail API token lacks permission to modify "
+                "mailboxes (Mailbox/set). Use a token with write access to Mail, "
+                "or create/rename the folder in Fastmail by hand."
+            )
+        raise RuntimeError(msg)
+
+    async def _mailbox_set(self, args: dict[str, Any], action: str) -> dict[str, Any]:
+        responses = await self._call([
+            ["Mailbox/set", {"accountId": self.session.account_id, **args}, "0"],
+        ])
+        name, body = responses[0][0], responses[0][1]
+        if name == "error":
+            self._raise_mailbox_set_error(action, body)
+        return body
+
+    async def mailbox_create(
+        self, name: str, parent: str | None = None, subscribe: bool = True
+    ) -> dict[str, Any]:
+        """Create a mailbox, idempotently (#89).
+
+        ``parent`` is an id, name, or path (same resolution as ``email_move``);
+        None means top level. A sibling whose name matches after trimming,
+        whitespace-collapsing and casefolding is returned as-is with
+        ``created: False`` — never renamed. New mailboxes are subscribed
+        unless ``subscribe=False`` (an unsubscribed folder is hidden in
+        Fastmail web and iOS).
+        """
+        clean = self._normalize_mailbox_name(name)
+        mailboxes = await self.get_mailboxes()
+        parent_id = self._resolve_mailbox(parent, mailboxes) if parent else None
+
+        existing = self._check_mailbox_name_free(
+            self._mailbox_name_key(clean), clean, parent_id, mailboxes
+        )
+        if existing is not None:
+            return {**self._mailbox_view(mailboxes, existing["id"]), "created": False}
+
+        create_obj: dict[str, Any] = {"name": clean, "isSubscribed": bool(subscribe)}
+        if parent_id:
+            create_obj["parentId"] = parent_id
+        body = await self._mailbox_set({"create": {"new": create_obj}}, "create")
+        created = body.get("created") or {}
+        if "new" not in created:
+            not_created = body.get("notCreated") or {}
+            self._raise_mailbox_set_error("create", not_created.get("new", not_created))
+        new_id = created["new"]["id"]
+        fresh = {
+            "id": new_id,
+            "name": clean,
+            "parentId": parent_id,
+            "isSubscribed": created["new"].get("isSubscribed", bool(subscribe)),
+        }
+        return {**self._mailbox_view([*mailboxes, fresh], new_id), "created": True}
+
+    async def mailbox_update(
+        self,
+        mailbox: str,
+        name: str | None = None,
+        parent: str | None = None,
+        subscribe: bool | None = None,
+    ) -> dict[str, Any]:
+        """Rename, move, or (un)subscribe an existing mailbox (#89).
+
+        ``parent=None`` leaves the parent unchanged; ``parent=""`` moves the
+        mailbox to top level. Role mailboxes (inbox, sent, ...) are refused.
+        A rename or move that would collide with a different sibling under
+        the destination parent is refused.
+        """
+        if name is None and parent is None and subscribe is None:
+            raise ValueError("mailbox_update needs at least one of name, parent, subscribe")
+        mailboxes = await self.get_mailboxes()
+        target_id = self._resolve_mailbox(mailbox, mailboxes)
+        target = next(m for m in mailboxes if m["id"] == target_id)
+        if target.get("role"):
+            raise ValueError(
+                f"Refusing to modify {target.get('name')!r}: it is a system mailbox "
+                f"(role {target['role']!r})."
+            )
+
+        update: dict[str, Any] = {}
+        new_name = target.get("name", "")
+        new_parent = target.get("parentId") or None
+        if name is not None:
+            new_name = self._normalize_mailbox_name(name)
+            update["name"] = new_name
+        if parent is not None:
+            new_parent = self._resolve_mailbox(parent, mailboxes) if parent else None
+            if new_parent == target_id:
+                raise ValueError("A mailbox cannot be its own parent")
+            by_id = {m["id"]: m for m in mailboxes}
+            cur = new_parent
+            while cur:
+                if cur == target_id:
+                    raise ValueError("Cannot move a mailbox under one of its own subfolders")
+                cur = (by_id.get(cur) or {}).get("parentId")
+            update["parentId"] = new_parent
+        if subscribe is not None:
+            update["isSubscribed"] = bool(subscribe)
+
+        if "name" in update or "parentId" in update:
+            clash = self._check_mailbox_name_free(
+                self._mailbox_name_key(new_name), new_name, new_parent, mailboxes,
+                exclude_id=target_id,
+            )
+            if clash is not None:
+                clash_path = self._compute_path(clash["id"], mailboxes)
+                raise ValueError(
+                    f"Refusing: {new_name!r} already exists under that parent "
+                    f"({clash_path!r}, id {clash['id']})."
+                )
+
+        body = await self._mailbox_set({"update": {target_id: update}}, "update")
+        if target_id not in (body.get("updated") or {}):
+            not_updated = body.get("notUpdated") or {}
+            self._raise_mailbox_set_error("update", not_updated.get(target_id, not_updated))
+        merged = [
+            {**m, **update} if m["id"] == target_id else m for m in mailboxes
+        ]
+        return {
+            **self._mailbox_view(merged, target_id),
+            "updated_fields": list(update),
+        }
+
     async def list_emails(
         self,
         mailbox_id: str | None = None,
@@ -1144,8 +1357,8 @@ class JMAPClient:
         """Find a single contact by email address (closes #40, Phase 1).
 
         Returns ``None`` (not an error) when no contact has this address —
-        unknown senders are normal, and the Joan/Don use case calls this
-        per-sender so it must degrade gracefully.
+        unknown senders are normal, and callers that look up every
+        sender must degrade gracefully.
 
         Uses ``ContactCard/query`` with the ``email`` filter (RFC 9610 §3.2.2)
         chained into ``ContactCard/get`` for the matched card.
@@ -1357,7 +1570,7 @@ class JMAPClient:
         are fetched and preserved). Omitted fields are untouched.
 
         The notes round-trip preserves whatever convention the note carries
-        (e.g. the ``[[vault-wikilink]]`` pattern) — but a ``notes=`` value
+        (e.g. wiki-style ``[[links]]``) — but a ``notes=`` value
         replaces the whole note; read first if you mean to append.
         """
         account_id = self._require_contacts_account()
@@ -1763,6 +1976,37 @@ class JMAPClient:
         result["trashed"] = len(to_trash)
         return result
 
+    async def _attachments_from_paths(
+        self,
+        attachment_paths: list[str] | None = None,
+        existing: list[dict[str, Any]] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Upload local files and merge with any pre-uploaded blob dicts.
+
+        Shared by ``send_email``, ``create_draft``, and ``reply_to`` so
+        ``attachment_paths`` has one implementation (closes #70). Missing
+        files raise from ``open()`` — fail fast, no silent skip.
+        ``~`` is expanded so CLI ``--attach ~/file.pdf`` works.
+        """
+        resolved: list[dict[str, Any]] = list(existing or [])
+        if not attachment_paths:
+            return resolved
+        for path in attachment_paths:
+            path = os.path.expanduser(path)
+            with open(path, "rb") as f:
+                data = f.read()
+            ctype, _ = mimetypes.guess_type(path)
+            ctype = ctype or "application/octet-stream"
+            upload = await self.upload_blob(data, content_type=ctype)
+            resolved.append({
+                "blobId": upload["blobId"],
+                "type": upload.get("type", ctype),
+                "name": os.path.basename(path),
+                "size": upload.get("size", len(data)),
+                "disposition": "attachment",
+            })
+        return resolved
+
     async def create_draft(
         self,
         to: list[dict[str, str]],
@@ -1773,13 +2017,15 @@ class JMAPClient:
         references: list[str] | None = None,
         from_addr: dict[str, str] | None = None,
         attachments: list[dict[str, Any]] | None = None,
+        attachment_paths: list[str] | None = None,
         content_type: str = "text/plain",
     ) -> str:
         """Create a draft email. Returns the draft email ID.
 
         attachments: list of {blobId, type, name, size?} dicts. Blobs must be
-        uploaded first via upload_blob(). For convenience use send_email() with
-        file paths.
+        uploaded first via upload_blob(). For convenience pass
+        ``attachment_paths`` (local files — uploaded then attached), same
+        semantics as ``send_email``.
 
         content_type (v0.5.2): ``"text/plain"`` (default) sends body as plain
         text unchanged. ``"text/html"`` sends the body as HTML with an
@@ -1787,6 +2033,9 @@ class JMAPClient:
         so every receiver client renders correctly. Anything else raises
         ``ValueError``.
         """
+        attachments = await self._attachments_from_paths(
+            attachment_paths, attachments,
+        ) or None
         drafts_id = await self.get_mailbox_id("drafts")
 
         text_body, html_body, body_values = _build_email_body(
@@ -1874,24 +2123,9 @@ class JMAPClient:
         address raises (no silent fallback). Explicit ``identity_id``
         takes precedence over ``from_addr`` resolution if both given.
         """
-        import mimetypes
-        import os
-
-        resolved_attachments: list[dict[str, Any]] = list(attachments or [])
-        if attachment_paths:
-            for path in attachment_paths:
-                with open(path, "rb") as f:
-                    data = f.read()
-                ctype, _ = mimetypes.guess_type(path)
-                ctype = ctype or "application/octet-stream"
-                upload = await self.upload_blob(data, content_type=ctype)
-                resolved_attachments.append({
-                    "blobId": upload["blobId"],
-                    "type": upload.get("type", ctype),
-                    "name": os.path.basename(path),
-                    "size": upload.get("size", len(data)),
-                    "disposition": "attachment",
-                })
+        resolved_attachments = await self._attachments_from_paths(
+            attachment_paths, attachments,
+        )
 
         # Resolve sender identity (#47): from_addr → Identity. The From
         # header on the Email and the identityId on the submission MUST
@@ -1944,6 +2178,281 @@ class JMAPClient:
         ])
         return draft_id
 
+    async def _require_draft(self, email_id: str) -> dict[str, Any]:
+        """Fetch an email's full JMAP properties; raise loudly if not a draft.
+
+        The draft-lifecycle tools (#82) act ONLY on drafts: the email must
+        carry the ``$draft`` keyword or live in the Drafts role mailbox.
+        This guard is what keeps ``draft_send`` from ever being pointed at
+        an arbitrary stored email.
+        """
+        drafts_id = await self.get_mailbox_id("drafts")
+        responses = await self._call([
+            [
+                "Email/get",
+                {
+                    "accountId": self.session.account_id,
+                    "ids": [email_id],
+                    "properties": [
+                        "id", "keywords", "mailboxIds", "from", "to", "cc",
+                        "bcc", "subject", "messageId", "inReplyTo",
+                        "references", "textBody", "htmlBody", "attachments",
+                        "bodyValues",
+                    ],
+                    "fetchAllBodyValues": True,
+                },
+                "0",
+            ],
+        ])
+        emails = responses[0][1].get("list") or []
+        if not emails:
+            raise ValueError(f"Email not found: {email_id!r}")
+        email = emails[0]
+        keywords = email.get("keywords") or {}
+        mailbox_ids = email.get("mailboxIds") or {}
+        if not keywords.get("$draft") and not mailbox_ids.get(drafts_id):
+            raise ValueError(
+                f"{email_id!r} is not a draft (no $draft keyword, not in "
+                "Drafts) — the draft tools act only on drafts"
+            )
+        return email
+
+    async def send_draft(self, draft_id: str) -> str:
+        """Send an existing draft exactly as stored (#82).
+
+        The submission references the stored Email — nothing is re-typed,
+        so what was reviewed is what goes out. The sending identity is
+        resolved from the draft's own From header (unknown identity raises,
+        per #47 — never a silent fallback). On success the same
+        ``onSuccessUpdateEmail`` patch as ``send_email`` moves the message
+        Drafts → Sent and clears ``$draft`` atomically. Returns the email
+        id (unchanged by submission).
+        """
+        draft = await self._require_draft(draft_id)
+        from_list = draft.get("from") or []
+        from_addr = (from_list[0] or {}).get("email") if from_list else None
+        sender = await self._resolve_identity(from_addr)
+
+        drafts_id = await self.get_mailbox_id("drafts")
+        sent_id = await self.get_mailbox_id("sent")
+        responses = await self._call([
+            [
+                "EmailSubmission/set",
+                {
+                    "accountId": self.session.account_id,
+                    "create": {
+                        "send": {
+                            "identityId": sender["id"],
+                            "emailId": draft_id,
+                        }
+                    },
+                    "onSuccessUpdateEmail": {
+                        "#send": {
+                            f"mailboxIds/{drafts_id}": None,
+                            f"mailboxIds/{sent_id}": True,
+                            "keywords/$draft": None,
+                        },
+                    },
+                },
+                "0",
+            ],
+        ])
+        result = responses[0][1]
+        created = (result.get("created") or {}).get("send")
+        if not created:
+            not_created = (result.get("notCreated") or {}).get("send") or {}
+            raise ValueError(
+                f"Draft send failed: {not_created.get('type', 'unknown error')} "
+                f"{not_created.get('description', '')}".strip()
+            )
+        return draft_id
+
+    async def update_draft(
+        self,
+        draft_id: str,
+        *,
+        to: list[dict[str, str]] | None = None,
+        cc: list[dict[str, str]] | None = None,
+        bcc: list[dict[str, str]] | None = None,
+        subject: str | None = None,
+        body: str | None = None,
+        content_type: str | None = None,
+        attachment_paths: list[str] | None = None,
+    ) -> dict[str, str]:
+        """Replace named fields on a draft; keep everything else (#82).
+
+        JMAP cannot edit an Email in place, so this creates a replacement
+        draft and then destroys the original. **Two calls, deliberately**:
+        a combined create+destroy in one ``Email/set`` would destroy the
+        original even when the create fails (JMAP /set has no rollback),
+        and losing a reviewed draft is worse than briefly having two. The
+        destroy runs only after the create is confirmed; if the destroy
+        then fails, the result carries a ``warning`` naming the stale copy.
+
+        Threading (``messageId`` / ``inReplyTo`` / ``references``), the
+        From identity, and any field not named are carried over verbatim.
+        When ``body`` is given without ``content_type``, the stored
+        draft's format wins (an HTML draft stays HTML). The returned
+        ``draft_id`` is NEW — the old id is gone.
+        """
+        old = await self._require_draft(draft_id)
+        drafts_id = await self.get_mailbox_id("drafts")
+        email_obj: dict[str, Any] = {
+            "mailboxIds": {drafts_id: True},
+            "keywords": {"$draft": True},
+        }
+
+        old_values = old.get("bodyValues") or {}
+        if body is not None:
+            if content_type is None:
+                parts = (old.get("htmlBody") or []) + (old.get("textBody") or [])
+                had_html = any(p.get("type") == "text/html" for p in parts)
+                content_type = "text/html" if had_html else "text/plain"
+            text_body, html_body, body_values = _build_email_body(
+                body=body, content_type=content_type,
+            )
+            email_obj["textBody"] = text_body
+            email_obj["bodyValues"] = body_values
+            if html_body is not None:
+                email_obj["htmlBody"] = html_body
+        else:
+            if content_type is not None:
+                raise ValueError(
+                    "content_type without body has no effect — pass body too"
+                )
+            # Carry the stored parts verbatim, by partId.
+            body_values: dict[str, Any] = {}
+            text_parts: list[dict[str, str]] = []
+            for p in old.get("textBody") or []:
+                pid = p.get("partId")
+                if pid and pid in old_values:
+                    text_parts.append({"partId": pid, "type": p.get("type", "text/plain")})
+                    body_values[pid] = {"value": old_values[pid].get("value", "")}
+            seen = {p["partId"] for p in text_parts}
+            html_parts: list[dict[str, str]] = []
+            for p in old.get("htmlBody") or []:
+                pid = p.get("partId")
+                if pid and pid not in seen and pid in old_values:
+                    html_parts.append({"partId": pid, "type": p.get("type", "text/html")})
+                    body_values[pid] = {"value": old_values[pid].get("value", "")}
+            if not text_parts:
+                text_parts = [{"partId": "body", "type": "text/plain"}]
+                body_values["body"] = {"value": ""}
+            email_obj["textBody"] = text_parts
+            if html_parts:
+                email_obj["htmlBody"] = html_parts
+            email_obj["bodyValues"] = body_values
+
+        email_obj["to"] = to if to is not None else (old.get("to") or [])
+        if cc is not None:
+            email_obj["cc"] = cc
+        elif old.get("cc"):
+            email_obj["cc"] = old["cc"]
+        if bcc is not None:
+            email_obj["bcc"] = bcc
+        elif old.get("bcc"):
+            email_obj["bcc"] = old["bcc"]
+        email_obj["subject"] = (
+            subject if subject is not None else (old.get("subject") or "")
+        )
+        if old.get("from"):
+            email_obj["from"] = old["from"]
+        for key in ("messageId", "inReplyTo", "references"):
+            if old.get(key):
+                email_obj[key] = old[key]
+
+        if attachment_paths is not None:
+            raw_atts = await self._attachments_from_paths(attachment_paths, None) or []
+        else:
+            raw_atts = [a for a in (old.get("attachments") or []) if a.get("blobId")]
+        if raw_atts:
+            email_obj["attachments"] = [
+                {
+                    "blobId": a["blobId"],
+                    "type": a.get("type", "application/octet-stream"),
+                    "name": a.get("name", ""),
+                    "disposition": a.get("disposition", "attachment"),
+                    **({"size": a["size"]} if "size" in a else {}),
+                }
+                for a in raw_atts
+            ]
+
+        responses = await self._call([
+            [
+                "Email/set",
+                {
+                    "accountId": self.session.account_id,
+                    "create": {"new": email_obj},
+                },
+                "0",
+            ],
+        ])
+        result = responses[0][1]
+        created = (result.get("created") or {}).get("new")
+        if not created:
+            not_created = (result.get("notCreated") or {}).get("new") or {}
+            raise ValueError(
+                "Draft update failed (original draft untouched): "
+                f"{not_created.get('type', 'unknown error')} "
+                f"{not_created.get('description', '')}".strip()
+            )
+        new_id = created.get("id", "")
+
+        out: dict[str, str] = {"draft_id": new_id, "replaced_draft_id": draft_id}
+        destroy_resp = await self._call([
+            [
+                "Email/set",
+                {
+                    "accountId": self.session.account_id,
+                    "destroy": [draft_id],
+                },
+                "0",
+            ],
+        ])
+        destroyed = destroy_resp[0][1].get("destroyed") or []
+        if draft_id not in destroyed:
+            out["warning"] = (
+                f"updated draft created as {new_id!r}, but the old draft "
+                f"{draft_id!r} could not be destroyed — discard it manually "
+                "or the sweeps will report a stale pending draft"
+            )
+        return out
+
+    async def discard_drafts(self, draft_ids: list[str]) -> dict[str, Any]:
+        """Move drafts to Trash (#82). Reversible — nothing is destroyed.
+
+        Refuses the whole batch if ANY id is missing or is not a draft:
+        a discard tool that silently trashes real mail is how archives
+        disappear.
+        """
+        drafts_id = await self.get_mailbox_id("drafts")
+        responses = await self._call([
+            [
+                "Email/get",
+                {
+                    "accountId": self.session.account_id,
+                    "ids": draft_ids,
+                    "properties": ["id", "keywords", "mailboxIds"],
+                },
+                "0",
+            ],
+        ])
+        emails = {e["id"]: e for e in (responses[0][1].get("list") or [])}
+        missing = [i for i in draft_ids if i not in emails]
+        non_drafts = [
+            i for i, e in emails.items()
+            if not (e.get("keywords") or {}).get("$draft")
+            and not (e.get("mailboxIds") or {}).get(drafts_id)
+        ]
+        if missing or non_drafts:
+            raise ValueError(
+                "Refusing to discard: "
+                + (f"not found: {missing}; " if missing else "")
+                + (f"not drafts: {non_drafts}" if non_drafts else "")
+            )
+        await self.trash(draft_ids)
+        return {"discarded": draft_ids, "moved_to": "Trash"}
+
     async def reply_to(
         self,
         email_id: str,
@@ -1953,6 +2462,7 @@ class JMAPClient:
         cc: list[dict[str, str]] | None = None,
         content_type: str = "text/plain",
         from_addr: str | None = None,
+        attachment_paths: list[str] | None = None,
     ) -> dict[str, str]:
         """Reply to an email (threaded). Returns {id, status}.
 
@@ -1971,6 +2481,9 @@ class JMAPClient:
         identities, the reply goes out as that identity — mail sent TO
         ``assistant@example.com`` gets answered FROM ``assistant@example.com``.
         Zero or multiple identity matches → the account default.
+
+        attachment_paths (#70): local file paths uploaded then attached,
+        same semantics as ``send_email``. Threading headers are unchanged.
         """
         original = await self.get_email(email_id)
 
@@ -2007,6 +2520,7 @@ class JMAPClient:
                 references=composed["references"],
                 content_type=content_type,
                 from_addr=sender["email"],
+                attachment_paths=attachment_paths,
             )
             return {"id": new_id, "status": "sent", "from": sender["email"]}
         else:
@@ -2019,6 +2533,7 @@ class JMAPClient:
                 references=composed["references"],
                 from_addr=sender_header,
                 content_type=content_type,
+                attachment_paths=attachment_paths,
             )
             return {"id": draft_id, "status": "draft", "from": sender["email"]}
 

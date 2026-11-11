@@ -2,8 +2,25 @@
 
 from __future__ import annotations
 
-from courier.server import _ensure_list, _inbox_meta
+from importlib.metadata import version
+
+from courier.server import TOOLS, _ensure_list, _inbox_meta
 from tests.conftest import make_email
+
+
+def test_mcp_sdk_is_1x():
+    """Unpinned mcp>=1.0 resolved to 2.x and crashed courier-mcp on import."""
+    ver = version("mcp")
+    major = int(ver.split(".")[0])
+    assert major == 1, f"courier-mcp requires mcp 1.x (got {ver})"
+
+
+def test_courier_server_registers_list_tools():
+    """mcp 2.x dropped Server.list_tools — import is the canary."""
+    import courier.server as server
+
+    assert hasattr(server.app, "list_tools")
+    assert any(t.name == "email_send" for t in TOOLS)
 
 
 class TestEnsureList:
