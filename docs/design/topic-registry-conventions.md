@@ -1,9 +1,9 @@
-# Topic registry conventions (draft for review)
+# Topic registry conventions
 
-Status: **proposal**. Phase 1 of Meridian ships the storage and MCP tools; this
-document proposes how the registry is used. Items marked **Decide** need Jim's
-call before ingest (phase 2) starts, because they are expensive to change once
-a backfill has run.
+Status: **agreed 2026-11-11**. Phase 1 of Meridian ships the storage and MCP
+tools; this document says how the registry is used. The choices marked
+**Decided** were settled before ingest (phase 2) because they are expensive to
+change once a backfill has run.
 
 Companion docs: `topical-timeline-brief.md` (why), and
 `topical-timeline-interaction-spec.md` (how the map behaves).
@@ -47,10 +47,10 @@ The topic zoom ladder in the interaction spec is the tree depth:
 | Topics | children of a root | `glaukos`, `courier`, `health` |
 | Sub-topics | grandchildren | `glaukos-contract`, `glaukos-rollout` |
 
-- **Decide: the roots.** Proposed: `work` and `personal`. A third root is
-  cheap to add later; splitting a root after backfill is not.
-- **Decide: maximum depth.** Proposed: three levels (root, topic, sub-topic).
-  A fourth level is allowed by the schema but should need a reason.
+- **Decided: the roots** are `work` and `personal`. A third root is cheap to
+  add later; splitting a root after backfill is not.
+- **Decided: maximum depth** is three levels (root, topic, sub-topic). A
+  fourth level is allowed by the schema but should need a reason.
 - A sub-topic earns its own lane when it has its own arc: a start, decisions,
   and an end that differ from its siblings'. "Glaukos / Contract" qualifies;
   "Glaukos / emails from Dana" does not (that is a participant layer).
@@ -60,9 +60,9 @@ The topic zoom ladder in the interaction spec is the tree depth:
 - **Reuse before minting.** Ingest must try to resolve against existing names
   and aliases first. `topic_tag` rejects unknown topics, so a new topic is
   always a deliberate `topic_create`.
-- **Decide: who may mint.** Proposed: the agent may create sub-topics under an
-  existing topic on its own, and must list every topic it created in its run
-  summary. New topics directly under a root are proposed to Jim, not created.
+- **Decided: who may mint.** The agent may create sub-topics under an existing
+  topic on its own, and must list every topic it created in its run summary.
+  New topics directly under a root are proposed to Jim, not created.
 - **Aliases absorb variation.** "Glaukos rollout", "GKOS pilot" and "the
   Glaukos deployment" become aliases of one topic, not three topics.
 - **Merging is the repair tool.** `topic_merge` moves every event to the
@@ -107,19 +107,24 @@ status: active
 ---
 ```
 
-- **Decide: vault location.** Proposed: `Topics/<root>/<topic>.md`, with
-  sub-topics as sibling files named `<topic> - <sub-topic>.md`.
+- **Decided: vault location** is `Topics/<root>/<topic>.md`, with sub-topics
+  as sibling files named `<topic> - <sub-topic>.md`.
 - The page body is free prose with citations. A "Timeline" section, when it
   arrives in phase 3, is regenerated output and carries a do-not-edit banner.
 
 ## Seed topics
 
-**Decide: the first registry.** Proposed starting set, small on purpose so
-that tagging quality can be judged before the tree grows:
+The seed list is drafted from the account's existing mail folders and names
+real clients and prospects, so it is **not kept in this repository**. It lives
+in the registry itself (`courier.db`) and in the vault.
 
-- `work`: `glaukos` (with `glaukos-contract`, `glaukos-rollout`), `courier`,
-  `hi-team`
-- `personal`: `family-travel`, `finance-legal`, `health`
+Rules the seed list follows:
 
-These names are guesses from the design conversation and the mockup's fake
-data. The real list should come from Jim.
+- A company is one topic directly under `work`, with a plain ID (`acme`, not
+  `clients-acme`), so a prospect that becomes a client keeps its ID.
+- Prospects sit under a single `prospects` topic until they earn their own
+  lane; promotion is a reparent.
+- Folders that describe a workflow state (action, waiting, read later, to do)
+  or a mail category (newsletters, receipts, notices) are not topics. States
+  become layers on the map; categories are filtered by triage before ingest.
+- Sub-topics are not seeded. They are minted during ingest when an arc appears.
