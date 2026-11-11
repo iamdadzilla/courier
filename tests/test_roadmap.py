@@ -85,6 +85,23 @@ class TestParseChangelog:
         versions = [e["version"] for e in entries]
         assert versions == ["0.4.1", "0.4.0"]  # newest-first, matches file order
 
+    def test_unreleased_tools_not_attributed_to_a_release(self, tmp_path):
+        """Tools under [Unreleased] stay out of Shipped (they're tracked as
+        Planned rows in roadmap-planned.yaml until a release section ships them)."""
+        cl = tmp_path / "CHANGELOG.md"
+        cl.write_text(self._changelog(
+            "## [Unreleased]\n"
+            "### Added\n"
+            "- **`topic_tag(items)`** — tag items\n",
+            "## [0.9.6] — 2026-11-03\n"
+            "### Added\n"
+            "- **`mailbox_create(name)`** — make a folder\n",
+        ))
+        entries = roadmap.parse_changelog(cl)
+        assert [(e["version"], e["tools"]) for e in entries] == [
+            ("0.9.6", ["mailbox_create"]),
+        ]
+
     def test_ignores_non_tool_bullets(self, tmp_path):
         """Bullets without a call signature (and pure prose) are not tools."""
         cl = tmp_path / "CHANGELOG.md"

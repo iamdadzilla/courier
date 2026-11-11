@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 import caldav
 
 from .config import AccountConfig
+from .normalize import to_utc_input
 
 
 @dataclass
@@ -240,10 +241,11 @@ class CalDAVClient:
 
         Distinct from ``_normalize_dt``, which parses SERVER data where
         naive/floating times conventionally mean UTC.
+
+        The rule itself lives in ``normalize.to_utc_input`` so topic
+        tagging (``topics.py``) applies the identical conversion.
         """
-        if value.tzinfo is None:
-            value = value.replace(tzinfo=self.local_tz)
-        return value.astimezone(timezone.utc)
+        return to_utc_input(value, self.local_tz)
 
     def _parse_event(self, vevent: Any, calendar_name: str = "") -> Event:
         """Parse a vEvent into our optimized representation."""

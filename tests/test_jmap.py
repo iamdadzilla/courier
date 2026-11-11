@@ -894,3 +894,44 @@ class TestSessionFromResource:
         del res["eventSourceUrl"]
         s = JMAPSession.from_session_resource(res)
         assert s.event_source_url is None
+
+
+# ── get_emails (Meridian topic_tag batch fetch) ─────────────────────────────
+
+
+class TestGetEmails:
+    def _client(self, account, response):
+        client = JMAPClient(account)
+        client.session = MagicMock(account_id="acct")
+        client.calls = []
+
+        async def _call(method_calls, extra_using=None):
+            client.calls.append(method_calls)
+            return [response]
+
+        client._call = _call
+        return client
+
+    async def test_one_email_get_for_all_ids_and_reports_missing(self, account):
+        client = self._client(account, ["Email/get", {"list": [
+            {"id": "m1", "threadId": "t1", "subject": "Hi", "receivedAt": "2026-03-01T00:00:00Z",
+             "from": [{"email": "a@x.com", "name": "A"}], "to": [{"email": "b@y.com"}]},
+        ], "notFound": ["m2"]}, "0"])
+        emails, missing = await client.get_emails(["m1", "m2"])
+        assert len(client.calls) == 1 and len(client.calls[0]) == 1
+        method, args, _ = client.calls[0][0]
+        assert method == "Email/get" and args["ids"] == ["m1", "m2"]
+        assert "bodyValues" not in args["properties"]
+        assert [e.id for e in emails] == ["m1"] and emails[0].thread_id == "t1"
+        assert emails[0].from_name == "A" and emails[0].to == ["b@y.com"]
+        assert missing == ["m2"]
+
+    async def test_method_error_raises(self, account):
+        client = self._client(account, ["error", {"type": "requestTooLarge"}, "0"])
+        with pytest.raises(RuntimeError, match="requestTooLarge"):
+            await client.get_emails(["m1"])
+
+    async def test_empty_ids_makes_no_call(self, account):
+        client = self._client(account, ["Email/get", {"list": []}, "0"])
+        assert await client.get_emails([]) == ([], [])
+        assert client.calls == []

@@ -54,6 +54,8 @@ TOOL_MIN_TIER: dict[str, str] = {
     "calendar_free": "read",
     "calendar_free_both": "read",
     "courier_status": "read",
+    "topic_list": "read",
+    "topic_timeline": "read",
     # file — archive / move / label / drafts / similar filing
     "email_archive": "file",
     "email_move": "file",
@@ -67,6 +69,11 @@ TOOL_MIN_TIER: dict[str, str] = {
     "email_reply": "file",
     "email_forward": "file",
     "calendar_move": "file",
+    # Meridian topic index — local courier.db writes only, nothing outbound
+    "topic_create": "file",
+    "topic_update": "file",
+    "topic_merge": "file",
+    "topic_tag": "file",
     # correspond — sends, scheduling / invites, contact write
     "email_send": "correspond",
     "draft_send": "correspond",

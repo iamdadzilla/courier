@@ -10,6 +10,38 @@
 # ──────────────────────────────────────────────────────────────────
 
 releases:
+  # Merged to the branch but not in a released CHANGELOG version yet.
+  # `tool:` keys make the renderer drop each row automatically once the
+  # release section that ships it lands in CHANGELOG.md.
+  Unreleased:
+    target: TBD
+    theme: Meridian phase 1 — topic registry + timeline index
+    features:
+      - area: topics
+        tool: topic_list
+        label: topic_list
+        notes: Registry listing with paths, aliases, status, wiki_path, event counts.
+      - area: topics
+        tool: topic_create
+        label: topic_create
+        notes: Idempotent per parent; permanent slug ids, never auto-suffixed.
+      - area: topics
+        tool: topic_update
+        label: topic_update
+        notes: Rename / move / aliases / archive; cycles and sibling clashes refused.
+      - area: topics
+        tool: topic_merge
+        label: topic_merge
+        notes: One transaction; events, aliases and children move to the survivor.
+      - area: topics
+        tool: topic_tag
+        label: topic_tag
+        notes: Agent-judged tags; re-tag replaces; email auto-fetched over JMAP.
+      - area: topics
+        tool: topic_timeline
+        label: topic_timeline
+        notes: Topic × time query in local time — the JSON boundary a future UI renders from.
+
   v0.9.x:
     target: TBD
     theme: Trust modifiers
