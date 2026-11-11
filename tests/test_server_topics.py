@@ -106,7 +106,7 @@ async def test_create_list_update_merge_dispatch(env):
 
     listed = await call("topic_list")
     assert [t["path"] for t in listed] == ["Legacy", "Northwind", "Northwind/Contract"]
-    assert listed[0]["wiki_path"] == "Clients/Northwind.md"
+    assert listed[1]["wiki_path"] == "Clients/Northwind.md"
 
     out = await call("topic_update", {"topic": "Northwind/Contract", "parent": ""})
     assert out["path"] == "Contract" and out["updated_fields"] == ["parent_id"]
