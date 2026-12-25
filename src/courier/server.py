@@ -77,7 +77,8 @@ app = Server(
         "  • contact_lookup(address) / contact_search(query) for reads — "
         "resolve a sender to a person before guessing.\n"
         "  • contact_create / contact_update for writes. Update semantics: "
-        "name/org/title/notes REPLACE the field; add_emails/add_phones APPEND.\n"
+        "name/org/title/notes replace the field; new emails and phones append. "
+        "Labeled email objects can relabel existing addresses.\n"
         "  • contact_delete is PERMANENT (no trash can for contacts) — "
         "confirm before deleting anything you didn't just create.\n"
         "\n"
@@ -563,6 +564,22 @@ def _inbox_meta(emails: list, limit: int) -> dict[str, Any]:
 
 
 # ── Tool definitions ─────────────────────────────────────────────────
+
+_CONTACT_EMAIL_ITEMS = {
+    "oneOf": [
+        {"type": "string"},
+        {
+            "type": "object",
+            "properties": {
+                "address": {"type": "string", "minLength": 1},
+                "label": {"type": "string", "minLength": 1, "description": "e.g. work or private"},
+            },
+            "required": ["address"],
+            "additionalProperties": False,
+        },
+    ],
+}
+
 
 TOOLS = [
     # Email - Read
@@ -1579,7 +1596,7 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "name": {"type": "string", "description": "Display name, e.g. 'Pat Lee'"},
-                "emails": {"type": "array", "items": {"type": "string"}},
+                "emails": {"type": "array", "items": _CONTACT_EMAIL_ITEMS},
                 "phones": {
                     "type": "array",
                     "items": {
@@ -1606,8 +1623,9 @@ TOOLS = [
         description=(
             "Update an existing contact (id from contact_lookup/contact_search). "
             "name/organization/title/notes REPLACE the field wholesale — read "
-            "first if you mean to append to notes. add_emails/add_phones APPEND "
-            "to the existing sets. Omitted fields are untouched. Returns the "
+            "first if you mean to append to notes. New addresses and phone numbers "
+            "are appended. A labeled add_emails object relabels a matching address. "
+            "Omitted fields are untouched. Returns the "
             "refreshed contact."
         ),
         inputSchema={
@@ -1617,7 +1635,7 @@ TOOLS = [
                 "name": {"type": "string"},
                 "organization": {"type": "string"},
                 "title": {"type": "string"},
-                "add_emails": {"type": "array", "items": {"type": "string"}},
+                "add_emails": {"type": "array", "items": _CONTACT_EMAIL_ITEMS},
                 "add_phones": {
                     "type": "array",
                     "items": {

@@ -5,6 +5,9 @@ All notable changes to Courier are documented here. Format loosely based on
 
 ## [Unreleased]
 
+- Accept labeled email addresses in `contact_create` and `contact_update` (#96).
+  A labeled update changes the existing address in place.
+
 ## [0.9.7] — 2026-12-22
 
 **Read surfaces return `cc` and `bcc`** (closes #92, PR #93). Write tools

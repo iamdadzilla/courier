@@ -437,6 +437,42 @@ def _contexts_to_label(contexts: dict[str, Any] | None) -> str:
     return ", ".join(k for k, v in contexts.items() if v)
 
 
+ContactEmailInput = str | dict[str, str]
+_EMAIL_CONTEXTS = {"work", "private"}
+
+
+def _parse_contact_email(entry: ContactEmailInput) -> tuple[str, str | None]:
+    if isinstance(entry, str):
+        return entry, None
+    if not isinstance(entry, dict):
+        raise ValueError("Contact email must be an address string or an object")
+    if set(entry) - {"address", "label"}:
+        raise ValueError("Contact email objects support address and label only")
+    address = entry.get("address")
+    if not isinstance(address, str) or not address.strip():
+        raise ValueError("Contact email address must be a non-empty string")
+    label = entry.get("label")
+    if "label" in entry and (not isinstance(label, str) or not label.strip()):
+        raise ValueError("Contact email label must be a non-empty string")
+    return address.strip(), label.strip() if label is not None else None
+
+
+def _label_contact_email(entry: dict[str, Any], label: str) -> dict[str, Any]:
+    """Set a JSContact email's context or custom label, preserving other properties."""
+    updated = {key: value for key, value in entry.items() if key not in {"label", "contexts"}}
+    contexts = {
+        key: value for key, value in (entry.get("contexts") or {}).items()
+        if key not in _EMAIL_CONTEXTS
+    }
+    if label.lower() in _EMAIL_CONTEXTS:
+        contexts[label.lower()] = True
+    else:
+        updated["label"] = label
+    if contexts:
+        updated["contexts"] = contexts
+    return updated
+
+
 def _parse_address_list(raw: dict[str, Any], field: str) -> list[str]:
     """Extract email addresses from a JMAP ``EmailAddress[] | null`` property.
 
@@ -1517,7 +1553,7 @@ class JMAPClient:
     async def create_contact(
         self,
         name: str,
-        emails: list[str] | None = None,
+        emails: list[ContactEmailInput] | None = None,
         phones: list[dict[str, str]] | None = None,
         organization: str | None = None,
         title: str | None = None,
@@ -1526,9 +1562,15 @@ class JMAPClient:
         """Create a contact card (closes #51).
 
         ``phones``: ``[{"number": "...", "label": "work"}]`` (label optional).
+        ``emails`` accepts address strings or objects with ``address`` and optional ``label``.
         The card lands in the account's default address book.
         """
         account_id = self._require_contacts_account()
+        email_entries = {}
+        for i, value in enumerate(emails or []):
+            address, label = _parse_contact_email(value)
+            entry = {"address": address}
+            email_entries[f"e{i}"] = entry if label is None else _label_contact_email(entry, label)
         card: dict[str, Any] = {
             # @type and version are REQUIRED Card properties (RFC 9553
             # §2.1.2) — Fastmail rejects the create without them (#61).
@@ -1538,10 +1580,8 @@ class JMAPClient:
             "kind": "individual",
             "name": self._split_name(name),
         }
-        if emails:
-            card["emails"] = {
-                f"e{i}": {"address": a} for i, a in enumerate(emails)
-            }
+        if email_entries:
+            card["emails"] = email_entries
         if phones:
             card["phones"] = {
                 f"p{i}": (
@@ -1584,7 +1624,7 @@ class JMAPClient:
         name: str | None = None,
         organization: str | None = None,
         title: str | None = None,
-        add_emails: list[str] | None = None,
+        add_emails: list[ContactEmailInput] | None = None,
         add_phones: list[dict[str, str]] | None = None,
         notes: str | None = None,
     ) -> Contact:
@@ -1592,9 +1632,10 @@ class JMAPClient:
 
         Semantics (documented per the issue — no silent merge surprises):
         ``name`` / ``organization`` / ``title`` / ``notes`` REPLACE the
-        corresponding property wholesale. ``add_emails`` / ``add_phones``
-        APPEND to the existing sets (read-modify-write — existing entries
-        are fetched and preserved). Omitted fields are untouched.
+        corresponding property wholesale. Phones and new email addresses
+        are appended. A labeled email object updates a matching address in
+        place, using case-insensitive matching. Existing email labels are
+        preserved when the input has no label. Omitted fields are untouched.
 
         The notes round-trip preserves whatever convention the note carries
         (e.g. wiki-style ``[[links]]``) — but a ``notes=`` value
@@ -1610,24 +1651,32 @@ class JMAPClient:
             patch["titles"] = {"t1": {"name": title}}
         if notes is not None:
             patch["notes"] = {"n1": {"note": notes}}
-        if add_emails or add_phones:
+        emails = [_parse_contact_email(entry) for entry in add_emails or []]
+        if emails or add_phones:
             raw = await self._get_card_raw(contact_id)
-            if add_emails:
-                # Collision-safe keys + idempotent append (#64): a previous
-                # append may already occupy e_new0 — reusing the key would
-                # silently REPLACE that entry. And "add" never duplicates an
-                # address already on the card.
-                merged = dict(raw.get("emails") or {})
-                present = {(v or {}).get("address", "").lower() for v in merged.values()}
+            if emails:
+                original = raw.get("emails") or {}
+                merged = dict(original)
+                keys_by_address: dict[str, str] = {}
+                for key, entry in original.items():
+                    address = (entry or {}).get("address", "")
+                    if address:
+                        keys_by_address.setdefault(address.lower(), key)
                 n = 0
-                for a in add_emails:
-                    if a.lower() in present:
+                for address, label in emails:
+                    normalized = address.lower()
+                    key = keys_by_address.get(normalized)
+                    if key is not None:
+                        if label is not None:
+                            merged[key] = _label_contact_email(merged[key], label)
                         continue
                     while f"e_new{n}" in merged:
                         n += 1
-                    merged[f"e_new{n}"] = {"address": a}
-                    present.add(a.lower())
-                if len(merged) > len(raw.get("emails") or {}):
+                    key = f"e_new{n}"
+                    entry = {"address": address}
+                    merged[key] = entry if label is None else _label_contact_email(entry, label)
+                    keys_by_address[normalized] = key
+                if merged != original:
                     patch["emails"] = merged
             if add_phones:
                 merged_p = dict(raw.get("phones") or {})
