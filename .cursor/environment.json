@@ -1,0 +1,4 @@
+{
+  "name": "Courier",
+  "install": "python3 -m pip install --user --upgrade uv && python3 -m uv sync --frozen --extra dev"
+}
