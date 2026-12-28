@@ -164,6 +164,12 @@ class Email:
     # always populate this from JMAP. A missing JMAP ``bcc`` key is not
     # coerced to [] — see ``_parse_address_list``.
     bcc: list[str] = field(default_factory=list)
+    # RFC 2369 / RFC 8058 unsubscribe metadata. Read-only: Courier never
+    # acts on these headers. ``None`` means the header was absent (or the
+    # JMAP object did not include the property). Defaults keep older
+    # Email(...) constructors working.
+    list_unsubscribe: str | None = None
+    list_unsubscribe_post: str | None = None
 
     def summary(
         self,
@@ -196,6 +202,10 @@ class Email:
             "flagged": self.is_flagged,
             "has_attachment": self.has_attachment,
             "attachments": [a.summary_dict() for a in self.attachments],
+            # Always present so callers can tell "no unsubscribe header"
+            # (null) from "not returned". Read-only metadata.
+            "list_unsubscribe": self.list_unsubscribe,
+            "list_unsubscribe_post": self.list_unsubscribe_post,
         }
         if include_body:
             body = self.body_text[:max_body] + (
@@ -456,6 +466,33 @@ def _parse_address_list(raw: dict[str, Any], field: str) -> list[str]:
     return [a.get("email", "") for a in value]
 
 
+# JMAP Email/get property names for RFC 8621 §4.1.3 header forms.
+# ``asText`` returns the unfolded header value, or null when absent.
+LIST_UNSUBSCRIBE_PROP = "header:List-Unsubscribe:asText"
+LIST_UNSUBSCRIBE_POST_PROP = "header:List-Unsubscribe-Post:asText"
+
+
+def _parse_optional_header(raw: dict[str, Any], key: str) -> str | None:
+    """Extract a JMAP ``header:Name:asText`` value.
+
+    RFC 8621: the property is ``null`` when the header is absent. A missing
+    key means the property was not fetched (legacy fixtures, partial
+    objects) — treat that as absent rather than inventing a value. A
+    non-string, non-null payload is a protocol error and raises.
+    """
+    if key not in raw:
+        return None
+    value = raw[key]
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError(
+            f"JMAP Email {key!r} must be a string or null (got {type(value).__name__})"
+        )
+    text = value.strip()
+    return text or None
+
+
 def _first_or_str(value: Any) -> str | None:
     """Normalize a JMAP field that may be a string, a list of strings, or None.
 
@@ -478,6 +515,7 @@ class JMAPClient:
         "subject", "receivedAt", "preview", "textBody", "htmlBody",
         "bodyStructure", "bodyValues", "keywords", "hasAttachment",
         "inReplyTo", "references", "size", "messageId", "replyTo",
+        LIST_UNSUBSCRIBE_PROP, LIST_UNSUBSCRIBE_POST_PROP,
     ]
 
     # ── v0.5.2: HTML body support — stripper for plain-text fallback ─────
@@ -877,6 +915,8 @@ class JMAPClient:
             message_id=raw.get("messageId") or [],
             reply_to_addrs=[a.get("email", "") for a in raw.get("replyTo") or []],
             blob_id=raw.get("blobId", ""),
+            list_unsubscribe=_parse_optional_header(raw, LIST_UNSUBSCRIBE_PROP),
+            list_unsubscribe_post=_parse_optional_header(raw, LIST_UNSUBSCRIBE_POST_PROP),
         )
 
     # ── Query operations ─────────────────────────────────────────────
@@ -1792,6 +1832,8 @@ class JMAPClient:
                 "subject": email.subject,
                 "body": stripped,
                 "attachments": [a.summary_dict() for a in email.attachments],
+                "list_unsubscribe": email.list_unsubscribe,
+                "list_unsubscribe_post": email.list_unsubscribe_post,
             })
         return {
             "thread_id": thread_id,

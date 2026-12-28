@@ -76,6 +76,10 @@ class Email:
     to: list[str] = field(default_factory=list)
     cc: list[str] = field(default_factory=list)
     bcc: list[str] = field(default_factory=list)
+    # RFC 2369 / RFC 8058 headers. Read-only metadata for downstream
+    # agents; Courier never acts on them. ``None`` when the header is absent.
+    list_unsubscribe: str | None = None
+    list_unsubscribe_post: str | None = None
 
 
 def _to_client_email(
@@ -105,6 +109,8 @@ def _to_client_email(
         to=list(email.to),
         cc=list(email.cc),
         bcc=list(email.bcc),
+        list_unsubscribe=email.list_unsubscribe,
+        list_unsubscribe_post=email.list_unsubscribe_post,
     )
 
 

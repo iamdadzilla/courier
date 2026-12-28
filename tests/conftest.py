@@ -45,6 +45,8 @@ def make_email(**overrides) -> Email:
         message_id=[],
         reply_to_addrs=[],
         blob_id="",
+        list_unsubscribe=None,
+        list_unsubscribe_post=None,
     )
     defaults.update(overrides)
     return Email(**defaults)
