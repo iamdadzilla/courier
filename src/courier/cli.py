@@ -42,6 +42,24 @@ def _print_json(data):
     print(json.dumps(data, indent=2, default=str))
 
 
+_TIMEZONE_HINT = (
+    "Use an IANA timezone name such as America/Chicago, America/New_York, "
+    "Europe/London, or UTC. Abbreviations like CST or CT are not valid."
+)
+
+
+def validate_timezone(tz: str) -> str:
+    """Return ``tz`` if it is a known IANA name; raise ValueError otherwise."""
+    name = (tz or "").strip()
+    if not name:
+        raise ValueError(f"Timezone is required. {_TIMEZONE_HINT}")
+    try:
+        ZoneInfo(name)
+    except ZoneInfoNotFoundError:
+        raise ValueError(f"Unknown timezone {name!r}. {_TIMEZONE_HINT}") from None
+    return name
+
+
 def suggested_timezone(existing: str | None = None) -> str:
     """Best IANA timezone guess: existing account, else the host's zone.
 
@@ -63,29 +81,26 @@ def suggested_timezone(existing: str | None = None) -> str:
 
 
 def prompt_timezone(existing: str | None = None) -> str:
-    """Ask for an IANA timezone; validate before returning."""
+    """Ask for an IANA timezone; re-prompt until the value is valid.
+
+    Ctrl-C / EOF still cancel: ``input()`` raises ``KeyboardInterrupt`` /
+    ``EOFError`` and those propagate so setup can abort cleanly.
+    """
     suggestion = suggested_timezone(existing)
-    if suggestion:
-        raw = input(
-            f"Timezone (IANA, e.g. America/New_York, Europe/London) [{suggestion}]: "
-        ).strip()
-        tz = raw or suggestion
-    else:
-        raw = input(
-            "Timezone (IANA, e.g. America/New_York, Europe/London, UTC): "
-        ).strip()
-        tz = raw
-    if not tz:
-        raise ValueError(
-            "Timezone is required. Use an IANA name such as America/New_York."
-        )
-    try:
-        ZoneInfo(tz)
-    except ZoneInfoNotFoundError:
-        raise ValueError(
-            f"Unknown timezone {tz!r}. Use an IANA name such as America/New_York."
-        ) from None
-    return tz
+    while True:
+        if suggestion:
+            raw = input(
+                f"Timezone (IANA, e.g. America/New_York, Europe/London) [{suggestion}]: "
+            ).strip()
+            candidate = raw or suggestion
+        else:
+            candidate = input(
+                "Timezone (IANA, e.g. America/New_York, Europe/London, UTC): "
+            ).strip()
+        try:
+            return validate_timezone(candidate)
+        except ValueError as e:
+            print(f"  {e}")
 
 
 def _check_trust(tool: str, arguments: dict | None = None) -> None:
@@ -127,11 +142,7 @@ async def cmd_setup(args):
     username = input("Fastmail username (email): ").strip()
     token = getpass.getpass("API token (for email): ").strip()
     app_pw = getpass.getpass("App password (for calendar): ").strip()
-    try:
-        tz = prompt_timezone(prior.timezone if prior else None)
-    except ValueError as e:
-        print(f"  Failed: {e}")
-        return
+    tz = prompt_timezone(prior.timezone if prior else None)
 
     account = AccountConfig(
         account_id="fastmail",
@@ -464,6 +475,10 @@ async def cmd_read(args):
             print(f"BCC: {', '.join(email.bcc)}")
         print(f"Subject: {email.subject}")
         print(f"Date: {email.date}")
+        if email.list_unsubscribe:
+            print(f"List-Unsubscribe: {email.list_unsubscribe}")
+        if email.list_unsubscribe_post:
+            print(f"List-Unsubscribe-Post: {email.list_unsubscribe_post}")
         if email.attachments:
             print(f"Attachments ({len(email.attachments)}):")
             for a in email.attachments:

@@ -180,7 +180,7 @@ for email in client.email_new():       # shares the MCP server's watermark
         client.email_archive([email.id])
 ```
 
-The library surface is deliberately narrow — read, label, archive, mark-read. No send, no calendar. Write methods honor `trust_level` (a `read` config cannot archive).
+The library surface is deliberately narrow — read, label, archive, mark-read. No send, no calendar. Write methods honor `trust_level` (a `read` config cannot archive). Each `Email` includes read-only `list_unsubscribe` and `list_unsubscribe_post` header values (`None` when the header is absent) so a downstream agent can inspect unsubscribe metadata without a second JMAP call.
 
 ## Architecture
 

@@ -775,7 +775,8 @@ TOOLS = [
         description=(
             "Read a specific email by ID. Returns full body text plus "
             "`to`, `cc`, and `bcc` as address lists (`[]` when empty, "
-            "never omitted)."
+            "never omitted). Also returns read-only `list_unsubscribe` "
+            "and `list_unsubscribe_post` header values (`null` when absent)."
         ),
         inputSchema={
             "type": "object",

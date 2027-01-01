@@ -156,6 +156,7 @@ class TestEmailSummary:
         expected = {
             "id", "thread_id", "from", "to", "cc", "bcc", "subject", "date",
             "body", "unread", "flagged", "has_attachment", "attachments",
+            "list_unsubscribe", "list_unsubscribe_post",
         }
         assert set(s.keys()) == expected
 
