@@ -118,8 +118,17 @@ Available tools (full `manage` surface):
 | `contact_lookup` | Full contact record by email address |
 | `contact_search` | Search contacts by name / text |
 | `contact_create` | Create a contact (name, emails, phones, org, title, notes) |
-| `contact_update` | Update a contact — name/org/title/notes replace; emails/phones append |
+| `contact_update` | Update a contact — name/org/title/notes replace; new emails/phones append; labeled emails can update matching addresses |
 | `contact_delete` | Delete a contact — permanent; there is no trash can for contacts |
+
+For `contact_create.emails` and `contact_update.add_emails`, pass an address
+string or an object such as `{"address": "pat@example.com", "label": "work"}`.
+An update with a label changes the matching address in place (case-insensitive).
+A string or object without a label (including an empty label) preserves the
+label of an existing address. An unchanged combined label from contact lookup
+also preserves the existing contexts.
+`work` and `private` use JSContact contexts. Use `private` for personal/home
+addresses; other non-empty labels, including `home`, are custom labels.
 
 ### Calendar
 

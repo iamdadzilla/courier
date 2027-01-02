@@ -6,6 +6,9 @@ All notable changes to Courier are documented here. Format loosely based on
 ## [Unreleased]
 
 ### Added
+- **Labeled contact email addresses** (closes #96). `contact_create` and
+  `contact_update` accept labeled email objects as well as existing plain strings.
+  A labeled update changes the matching address in place.
 - **Read-only `List-Unsubscribe` and `List-Unsubscribe-Post` headers.**
   JMAP `Email/get` now requests `header:List-Unsubscribe:asText` and
   `header:List-Unsubscribe-Post:asText`. The unfolded values surface on
