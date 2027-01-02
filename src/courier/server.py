@@ -572,7 +572,10 @@ _CONTACT_EMAIL_ITEMS = {
             "type": "object",
             "properties": {
                 "address": {"type": "string", "minLength": 1},
-                "label": {"type": "string", "minLength": 1, "description": "e.g. work or private"},
+                "label": {
+                    "type": "string",
+                    "description": "work, private, a custom label, or empty",
+                },
             },
             "required": ["address"],
             "additionalProperties": False,
@@ -792,7 +795,8 @@ TOOLS = [
         description=(
             "Read a specific email by ID. Returns full body text plus "
             "`to`, `cc`, and `bcc` as address lists (`[]` when empty, "
-            "never omitted)."
+            "never omitted). Also returns read-only `list_unsubscribe` "
+            "and `list_unsubscribe_post` header values (`null` when absent)."
         ),
         inputSchema={
             "type": "object",
@@ -1596,7 +1600,11 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "name": {"type": "string", "description": "Display name, e.g. 'Pat Lee'"},
-                "emails": {"type": "array", "items": _CONTACT_EMAIL_ITEMS},
+                "emails": {
+                    "type": "array", "items": _CONTACT_EMAIL_ITEMS,
+                    "description": "Address strings or {address, label} objects; "
+                    "private is the personal/home context.",
+                },
                 "phones": {
                     "type": "array",
                     "items": {
@@ -1635,7 +1643,11 @@ TOOLS = [
                 "name": {"type": "string"},
                 "organization": {"type": "string"},
                 "title": {"type": "string"},
-                "add_emails": {"type": "array", "items": _CONTACT_EMAIL_ITEMS},
+                "add_emails": {
+                    "type": "array", "items": _CONTACT_EMAIL_ITEMS,
+                    "description": "Address strings or {address, label} objects; "
+                    "omitted or empty labels preserve an existing label.",
+                },
                 "add_phones": {
                     "type": "array",
                     "items": {

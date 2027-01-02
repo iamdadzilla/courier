@@ -354,21 +354,31 @@ class TestSetup:
         assert loaded.accounts["fastmail"].username == "new@example.com"
         assert loaded.accounts["fastmail"].timezone == "Pacific/Auckland"
 
-    def test_prompt_timezone_requires_value(self, monkeypatch):
+    def test_validate_timezone_requires_value(self):
         from courier import cli
 
-        monkeypatch.setattr(cli, "suggested_timezone", lambda existing=None: "")
-        monkeypatch.setattr("builtins.input", lambda *_, **__: "   ")
         with pytest.raises(ValueError, match="required"):
-            cli.prompt_timezone()
+            cli.validate_timezone("   ")
 
-    def test_prompt_timezone_rejects_unknown(self, monkeypatch):
+    def test_validate_timezone_rejects_unknown(self):
+        from courier import cli
+
+        with pytest.raises(ValueError, match="Unknown timezone"):
+            cli.validate_timezone("Not/AZone")
+        with pytest.raises(ValueError, match="America/Chicago"):
+            cli.validate_timezone("CST")
+
+    def test_prompt_timezone_reprompts_until_valid(self, monkeypatch, capsys):
         from courier import cli
 
         monkeypatch.setattr(cli, "suggested_timezone", lambda existing=None: "")
-        monkeypatch.setattr("builtins.input", lambda *_, **__: "Not/AZone")
-        with pytest.raises(ValueError, match="Unknown timezone"):
-            cli.prompt_timezone()
+        inputs = iter(["CST", "   ", "America/Chicago"])
+        monkeypatch.setattr("builtins.input", lambda *_, **__: next(inputs))
+        assert cli.prompt_timezone() == "America/Chicago"
+        out = capsys.readouterr().out
+        assert "Unknown timezone" in out
+        assert "America/Chicago" in out
+        assert "required" in out
 
     def test_cli_write_denied_at_read(self, tmp_path, monkeypatch):
         from courier import cli

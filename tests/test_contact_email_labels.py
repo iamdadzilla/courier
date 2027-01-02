@@ -46,7 +46,7 @@ async def test_created_email_labels_round_trip_in_lookup_and_search():
             "plain@example.com",
             {"address": "work@example.com", "label": "work"},
             {"address": "other@example.com", "label": "Other"},
-            {"address": "simple@example.com"},
+            {"address": "simple@example.com", "label": ""},
         ],
     )
     assert stored["emails"] == {
@@ -124,6 +124,7 @@ async def test_repeated_email_without_label_or_with_same_label_is_noop():
         client, "card-1", add_emails=[
             "PAT@example.com",
             {"address": "pat@example.com"},
+            {"address": "pat@example.com", "label": ""},
             {"address": "pat@example.com", "label": "work"},
         ],
     )
@@ -134,9 +135,9 @@ async def test_repeated_email_without_label_or_with_same_label_is_noop():
 @pytest.mark.parametrize("entry", [{"label": "work"}, {"address": "a@b.example", "label": None}])
 async def test_invalid_structured_address_fails_before_contactcard_calls(entry):
     client = contacts_client()
-    with pytest.raises(ValueError, match="non-empty string"):
+    with pytest.raises(ValueError, match="must be a .*string"):
         await JMAPClient.create_contact(client, "Pat", emails=[entry])
-    with pytest.raises(ValueError, match="non-empty string"):
+    with pytest.raises(ValueError, match="must be a .*string"):
         await JMAPClient.update_contact(client, "card-1", add_emails=[entry])
     client._call.assert_not_called()
     client._get_card_raw.assert_not_called()
@@ -154,7 +155,10 @@ async def test_mcp_schema_and_dispatch_accept_legacy_and_labeled_entries(
     name, field, required, method,
 ):
     schema = next(tool.inputSchema for tool in TOOLS if tool.name == name)
-    entries = ["plain@example.com", {"address": "pat@example.com", "label": "work"}]
+    entries = [
+        "plain@example.com", {"address": "pat@example.com", "label": "work"},
+        {"address": "empty@example.com", "label": ""},
+    ]
     arguments = {**required, field: entries}
     validate(arguments, schema)
     with pytest.raises(ValidationError):
@@ -171,3 +175,35 @@ async def test_mcp_schema_and_dispatch_accept_legacy_and_labeled_entries(
     assert json.loads(response[0].text)["emails"] == [
         {"address": "pat@example.com", "label": "work"}
     ]
+
+
+async def test_round_trip_combined_contexts_is_noop():
+    client = contacts_client()
+    raw = {
+        "id": "card-1",
+        "emails": {
+            "e0": {"address": "pat@example.com", "contexts": {"private": True, "work": True}},
+            "e1": {"address": "unlabeled@example.com"},
+        },
+    }
+    client._get_card_raw.return_value = raw
+    emails = Contact.from_jmap(raw).emails
+    result = await JMAPClient.update_contact(client, "card-1", add_emails=emails)
+    client._call.assert_not_called()
+    assert result.emails == emails
+    assert raw["emails"]["e0"]["contexts"] == {"private": True, "work": True}
+
+
+async def test_relabel_not_updated_raises_server_error():
+    client = contacts_client()
+    client._get_card_raw.return_value = {
+        "id": "card-1",
+        "emails": {"e0": {"address": "pat@example.com"}},
+    }
+    client._call = AsyncMock(return_value=[
+        ["ContactCard/set", {"notUpdated": {"card-1": {"type": "forbidden"}}}, "0"]
+    ])
+    with pytest.raises(ValueError, match="Contact update failed: forbidden"):
+        await JMAPClient.update_contact(
+            client, "card-1", add_emails=[{"address": "pat@example.com", "label": "work"}],
+        )

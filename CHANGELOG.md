@@ -5,8 +5,25 @@ All notable changes to Courier are documented here. Format loosely based on
 
 ## [Unreleased]
 
-- Accept labeled email addresses in `contact_create` and `contact_update` (#96).
-  A labeled update changes the existing address in place.
+### Added
+- **Labeled contact email addresses** (closes #96). `contact_create` and
+  `contact_update` accept labeled email objects as well as existing plain strings.
+  A labeled update changes the matching address in place.
+- **Read-only `List-Unsubscribe` and `List-Unsubscribe-Post` headers.**
+  JMAP `Email/get` now requests `header:List-Unsubscribe:asText` and
+  `header:List-Unsubscribe-Post:asText`. The unfolded values surface on
+  `Email`, `Email.summary()`, MCP read/list/thread/digest views, the
+  Python `Client` library, and `courier read`. Absent headers are
+  `null`, never omitted. Courier does not act on these headers and
+  does not add an unsubscribe tool.
+
+### Fixed
+- **`courier setup` re-prompts on an invalid timezone.** Entering
+  `CST` or `CT` (or any other non-IANA name) used to raise and abort
+  setup, discarding the username, API token, and CalDAV app password
+  already pasted. The prompt now prints a reminder to use an IANA
+  name such as `America/Chicago` and asks again. Ctrl-C / EOF still
+  cancel.
 
 ## [0.9.7] — 2026-12-22
 

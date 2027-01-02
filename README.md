@@ -124,9 +124,11 @@ Available tools (full `manage` surface):
 For `contact_create.emails` and `contact_update.add_emails`, pass an address
 string or an object such as `{"address": "pat@example.com", "label": "work"}`.
 An update with a label changes the matching address in place (case-insensitive).
-A string or object without a label preserves the label of an existing address.
-`work` and `private` use JSContact contexts. Other non-empty labels are custom
-labels.
+A string or object without a label (including an empty label) preserves the
+label of an existing address. An unchanged combined label from contact lookup
+also preserves the existing contexts.
+`work` and `private` use JSContact contexts. Use `private` for personal/home
+addresses; other non-empty labels, including `home`, are custom labels.
 
 ### Calendar
 
@@ -187,7 +189,7 @@ for email in client.email_new():       # shares the MCP server's watermark
         client.email_archive([email.id])
 ```
 
-The library surface is deliberately narrow — read, label, archive, mark-read. No send, no calendar. Write methods honor `trust_level` (a `read` config cannot archive).
+The library surface is deliberately narrow — read, label, archive, mark-read. No send, no calendar. Write methods honor `trust_level` (a `read` config cannot archive). Each `Email` includes read-only `list_unsubscribe` and `list_unsubscribe_post` header values (`None` when the header is absent) so a downstream agent can inspect unsubscribe metadata without a second JMAP call.
 
 ## Architecture
 
